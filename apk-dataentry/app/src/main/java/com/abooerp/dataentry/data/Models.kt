@@ -149,6 +149,8 @@ data class LedgerRow(
     val ledgerDate: String = "",
     /** "yyyy-MM-dd HH:mm" of the original entry — what receipts/labels print. */
     val enteredAt: String = "",
+    /** Why the server rejected this row (only for FAILED rows). */
+    val lastError: String? = null,
 )
 
 // Offline-first queue: every row is written here THE INSTANT it's entered

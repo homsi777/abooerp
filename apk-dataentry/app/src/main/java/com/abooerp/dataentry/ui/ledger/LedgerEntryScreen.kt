@@ -437,6 +437,29 @@ private fun TodayRecordsSheet(
                 FilterChip(selected = isToday, onClick = { selectedIso = todayIso }, label = { Text("اليوم") })
                 OutlinedButton(onClick = { showPicker = true }) { Text(if (isToday) "اختيار تاريخ آخر" else selectedIso) }
             }
+            // Rows that never reached the server must stay visible whatever day is
+            // selected — otherwise the retry button shows with nothing to explain it.
+            val failedRows = allRows.filter { it.syncStatus == QueuedRowStatus.FAILED }
+            if (failedRows.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text(
+                        "أسطر لم تصل للخادم (${failedRows.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    failedRows.take(5).forEach { r ->
+                        Text(
+                            "• ${r.ledgerDate.ifBlank { "-" }} — #${r.receiptNo} — ${r.destination.ifBlank { "-" }} — ${r.senderName.ifBlank { "-" }} → ${r.receiverName.ifBlank { "-" }}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (!r.lastError.isNullOrBlank()) {
+                            Text(r.lastError!!.take(160), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (failedRows.size > 5) Text("… و${failedRows.size - 5} أخرى", style = MaterialTheme.typography.labelSmall)
+                }
+            }
             if (failedCount > 0) {
                 Button(
                     onClick = onRetryFailed,

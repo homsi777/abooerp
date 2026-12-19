@@ -40,6 +40,8 @@ data class ReceiptData(
      *  shows what they actually handed over next to the USD the ledger
      *  recorded, plus the rate used, so neither side can dispute it later. */
     val sypPayment: SypPayment? = null,
+    /** Branch-specific contact line; null = the company default numbers. */
+    val contactNumbers: String? = null,
 )
 
 /**
@@ -123,7 +125,7 @@ object ReceiptRenderer {
         // ---- header ----
         var headerY = 6
         headerY = drawCentered(canvas, data.companyName, companyPaint, 0, LAND_WIDTH, headerY, 2)
-        headerY = drawCentered(canvas, CONTACT_NUMBERS, metaPaint, 0, LAND_WIDTH, headerY, 2)
+        headerY = drawCentered(canvas, data.contactNumbers ?: CONTACT_NUMBERS, metaPaint, 0, LAND_WIDTH, headerY, 2)
         headerY = drawCentered(
             canvas,
             "إيصال استلام بضاعة  -  ${data.branchLabel}  -  ${data.dateTime}",

@@ -174,6 +174,8 @@ class ShiftViewModel(
             currencyCode = row.currencyCode,
             notes = row.notes,
             sypPayment = row.sypPayment,
+            // Branch-specific numbers replace (not add to) the company ones.
+            contactNumbers = com.abooerp.dataentry.printer.BranchContacts.forBranch(branchId),
         )
     }
 
@@ -316,7 +318,39 @@ class ShiftViewModel(
         queue = queueStorage.loadAll()
         publishRows()
         mergeServerRows()
+        healFailedRows()
         syncPending()
+    }
+
+    /** Looks the row up on the server by its receipt number (same day, same
+     *  branch). Null when it is genuinely not there — or the check itself
+     *  could not be made, in which case nothing may be assumed. */
+    private suspend fun findOnServer(row: QueuedLedgerRow): LedgerRowRemote? {
+        val branch = branchId ?: return null
+        val receipt = row.request.receiptNo ?: return null
+        return try {
+            val date = row.request.ledgerDate
+            val response = apiService.getLedgerRows(branch, date, date, TABLET_INTAKE_LINE_LABEL)
+            if (response.success) response.data?.firstOrNull { it.receiptNo == receipt } else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * A row can be marked FAILED although the server already has it: the
+     * first send succeeded but the reply was lost, the retry then hit the
+     * duplicate-receipt-number rule (409) and was written off. Such a row is
+     * delivered, so it must count as synced — never resent, never shown as
+     * "didn't reach the server". Rows the server does NOT have stay FAILED
+     * for the employee to retry.
+     */
+    private suspend fun healFailedRows() {
+        val failed = queue.filter { it.status == QueuedRowStatus.FAILED }
+        for (row in failed) {
+            val remote = findOnServer(row) ?: continue
+            markSynced(row.localId, remote)
+        }
     }
 
     /** Adopts any row already confirmed on the server today that this
@@ -379,6 +413,7 @@ class ShiftViewModel(
      */
     fun retryFailedRows() {
         viewModelScope.launch {
+            healFailedRows()
             val failedIds = queue.filter { it.status == QueuedRowStatus.FAILED }.map { it.localId }
             if (failedIds.isEmpty()) return@launch
             queue = queue.map {
@@ -604,6 +639,9 @@ class ShiftViewModel(
             // and every save came back 401.
             if (isRetryable(e.code())) {
                 _saveState.value = SaveRowState.Idle
+            } else if (e.code() == 409 && findOnServer(row)?.also { markSynced(localId, it) } != null) {
+                // Duplicate receipt number because this very row is already on the server.
+                _saveState.value = SaveRowState.Idle
             } else {
                 val body = e.response()?.errorBody()?.string()
                 markFailed(localId, "خطأ من الخادم (${e.code()}): ${body ?: "بدون تفاصيل"}")
@@ -714,6 +752,7 @@ class ShiftViewModel(
         receiverPhone = receiverPhone,
         sypPayment = sypPayment,
         ledgerDate = request.ledgerDate,
+        lastError = lastError,
         // Original entry time, not print time: a reprint/PDF made days later
         // must still carry the day the shipment was actually entered.
         enteredAt = when {
