@@ -98,6 +98,12 @@ import {
 } from '../lib/shipping/dailyLedgerRowFilter';
 import type { DailyLedgerEditingScope, RemoteDailyLedgerRow } from '../lib/shipping/dailyLedgerTypes';
 import { normalizePhoneE164, phoneToLocalDisplay } from '../lib/shipping/phoneNormalize';
+import { formatUsdWithSyp, loadSypRate, saveSypRate } from '../lib/shipping/sypRate';
+
+/** أرقام عربية/هندية → غربية (لحقل سعر الصرف). */
+function toWesternDigitsLoose(input: string): string {
+  return input.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+}
 import {
   savePrintDocumentation,
   type PrintDocumentationRowSnapshot,
@@ -849,6 +855,44 @@ type AgentProfilePayload = {
   username: string;
 };
 
+/**
+ * خانة مبلغ مالي بالدولار. أثناء الكتابة تعرض الرقم الخام، وعند مغادرتها
+ * (والانتقال للخانة التالية) تعرض «16$ / 2,368 SY» حسب سعر الصرف.
+ * القيمة المخزنة تبقى رقم الدولار فقط.
+ */
+function LedgerMoneyInput(props: {
+  value: string;
+  rate: number;
+  disabled: boolean;
+  onFocusRow: () => void;
+  onKeyDown: React.KeyboardEventHandler<HTMLInputElement>;
+  onBlurSave: () => void;
+  onChange: (value: string) => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <input
+      data-ledger-field="true"
+      inputMode="decimal"
+      dir="ltr"
+      value={focused ? props.value : formatUsdWithSyp(props.value, props.rate)}
+      disabled={props.disabled}
+      onFocus={() => {
+        setFocused(true);
+        props.onFocusRow();
+      }}
+      onKeyDown={props.onKeyDown}
+      onBlur={() => {
+        setFocused(false);
+        props.onBlurSave();
+      }}
+      onChange={(e) => {
+        if (focused) props.onChange(e.target.value);
+      }}
+    />
+  );
+}
+
 export default function ShipmentQuickLedger() {
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -968,6 +1012,10 @@ export default function ShipmentQuickLedger() {
     driverId: 0,
     vehicleId: 0,
   });
+  // سعر الصرف (ل.س لكل 1$) — عرض فقط، محفوظ على هذا المتصفح.
+  const [sypRate, setSypRate] = useState<number>(() => loadSypRate());
+  const [rateEditorOpen, setRateEditorOpen] = useState(false);
+  const [rateDraft, setRateDraft] = useState('');
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalSearchSeed, setGlobalSearchSeed] = useState('');
   const [duplicatesOpen, setDuplicatesOpen] = useState(false);
@@ -4720,6 +4768,51 @@ export default function ShipmentQuickLedger() {
               <span>مرسل · مستلم · إشعار/إيصال · نوع بضاعة — كل التواريخ...</span>
             </button>
           </label>
+          <div className="quick-ledger-trip-search quick-ledger-rate-field">
+            <span>سعر الصرف</span>
+            {rateEditorOpen ? (
+              <div className="quick-ledger-rate-editor">
+                <span>1$ =</span>
+                <input
+                  autoFocus
+                  inputMode="decimal"
+                  dir="ltr"
+                  value={rateDraft}
+                  placeholder="148"
+                  onChange={(e) => setRateDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.currentTarget.nextElementSibling as HTMLButtonElement | null)?.click();
+                    if (e.key === 'Escape') setRateEditorOpen(false);
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const n = Number(toWesternDigitsLoose(rateDraft).replace(/,/g, '').trim());
+                    const next = Number.isFinite(n) && n > 0 ? n : 0;
+                    setSypRate(next);
+                    saveSypRate(next);
+                    setRateEditorOpen(false);
+                  }}
+                >
+                  حفظ
+                </button>
+                <span>SY</span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="quick-ledger-global-search-trigger"
+                onClick={() => {
+                  setRateDraft(sypRate ? String(sypRate) : '');
+                  setRateEditorOpen(true);
+                }}
+                title="كم ليرة سورية تساوي 1 دولار — لعرض المبالغ المالية بالليرة بجانب الدولار"
+              >
+                <span>{sypRate ? `1$ = ${sypRate.toLocaleString('en-US')} SY` : 'تحديد سعر الصرف'}</span>
+              </button>
+            )}
+          </div>
         </section>
       </header>
 
@@ -5050,10 +5143,10 @@ export default function ShipmentQuickLedger() {
                       onChange={(e) => updateRow(row.id, 'weightKg', e.target.value, true)}
                     />
                   </td>
-                  <td className="col-money"><input data-ledger-field="true" inputMode="decimal" value={row.collectAmount} disabled={locked} onFocus={() => setActiveRowId(row.id)} onKeyDown={focusNext} onBlur={() => flushRowSave(row.id)} onChange={(e) => updateRow(row.id, 'collectAmount', e.target.value)} /></td>
-                  <td className="col-money"><input data-ledger-field="true" inputMode="decimal" value={row.receiverCollect} disabled={locked} onFocus={() => setActiveRowId(row.id)} onKeyDown={focusNext} onBlur={() => flushRowSave(row.id)} onChange={(e) => updateRow(row.id, 'receiverCollect', e.target.value)} /></td>
-                  <td className="col-money"><input data-ledger-field="true" inputMode="decimal" value={row.transferServiceFee} disabled={locked} onFocus={() => setActiveRowId(row.id)} onKeyDown={focusNext} onBlur={() => flushRowSave(row.id)} onChange={(e) => updateRow(row.id, 'transferServiceFee', e.target.value)} /></td>
-                  <td className="col-money"><input data-ledger-field="true" inputMode="decimal" value={row.prepaidAmount} disabled={locked} onFocus={() => setActiveRowId(row.id)} onKeyDown={focusNext} onBlur={() => flushRowSave(row.id)} onChange={(e) => updateRow(row.id, 'prepaidAmount', e.target.value)} /></td>
+                  <td className="col-money"><LedgerMoneyInput value={row.collectAmount} rate={sypRate} disabled={locked} onFocusRow={() => setActiveRowId(row.id)} onKeyDown={focusNext} onBlurSave={() => flushRowSave(row.id)} onChange={(v) => updateRow(row.id, 'collectAmount', v)} /></td>
+                  <td className="col-money"><LedgerMoneyInput value={row.receiverCollect} rate={sypRate} disabled={locked} onFocusRow={() => setActiveRowId(row.id)} onKeyDown={focusNext} onBlurSave={() => flushRowSave(row.id)} onChange={(v) => updateRow(row.id, 'receiverCollect', v)} /></td>
+                  <td className="col-money"><LedgerMoneyInput value={row.transferServiceFee} rate={sypRate} disabled={locked} onFocusRow={() => setActiveRowId(row.id)} onKeyDown={focusNext} onBlurSave={() => flushRowSave(row.id)} onChange={(v) => updateRow(row.id, 'transferServiceFee', v)} /></td>
+                  <td className="col-money"><LedgerMoneyInput value={row.prepaidAmount} rate={sypRate} disabled={locked} onFocusRow={() => setActiveRowId(row.id)} onKeyDown={focusNext} onBlurSave={() => flushRowSave(row.id)} onChange={(v) => updateRow(row.id, 'prepaidAmount', v)} /></td>
                   <td className="col-sender">
                     <SmartPartyInput
                       data-ledger-field="true"

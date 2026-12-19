@@ -6606,3 +6606,14 @@ button.linkish {
   .coa { padding: 12px; }
   .coa-tiles { grid-template-columns: 1fr; }
 }
+
+/* سعر الصرف في رأس دفتر الشحن */
+.quick-ledger-rate-field .quick-ledger-rate-editor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.quick-ledger-rate-field .quick-ledger-rate-editor input {
+  width: 80px;
+  text-align: center;
+}
