@@ -198,7 +198,7 @@ object LabelRenderer {
     }
 
     private fun trimmed(amount: Double): String {
-        val rounded = "%.2f".format(amount).trimEnd('0').trimEnd('.')
+        val rounded = "%.2f".format(java.util.Locale.US, amount).trimEnd('0').trimEnd('.')
         return rounded.ifEmpty { "0" }
     }
 }

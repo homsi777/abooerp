@@ -176,6 +176,7 @@ class ShiftViewModel(
             sypPayment = row.sypPayment,
             // Branch-specific numbers replace (not add to) the company ones.
             contactNumbers = com.abooerp.dataentry.printer.BranchContacts.forBranch(branchId),
+            sypRate = authStorage.getSypRate(),
         )
     }
 
@@ -797,7 +798,7 @@ class ShiftViewModel(
     )
 
     private fun Double.trimmed(): String {
-        val rounded = "%.2f".format(this).trimEnd('0').trimEnd('.')
+        val rounded = "%.2f".format(java.util.Locale.US, this).trimEnd('0').trimEnd('.')
         return rounded.ifEmpty { "0" }
     }
 

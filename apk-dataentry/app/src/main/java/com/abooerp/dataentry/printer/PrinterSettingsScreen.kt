@@ -270,6 +270,7 @@ private fun buildSampleReceipt(authStorage: AuthStorage, timeFormat: SimpleDateF
     currencyCode = "USD",
     notes = "بضاعة قابلة للكسر — يرجى الحذر",
     contactNumbers = BranchContacts.forBranch(authStorage.getBranchId()),
+    sypRate = authStorage.getSypRate(),
 )
 
 private fun buildSampleLabel(authStorage: AuthStorage, timeFormat: SimpleDateFormat): LabelData = LabelData(

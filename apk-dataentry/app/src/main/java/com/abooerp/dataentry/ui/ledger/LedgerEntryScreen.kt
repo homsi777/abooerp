@@ -718,6 +718,6 @@ private fun SyncStatusIcon(status: QueuedRowStatus) {
 }
 
 private fun amountText(amount: Double): String {
-    val rounded = "%.2f".format(amount).trimEnd('0').trimEnd('.')
+    val rounded = "%.2f".format(java.util.Locale.US, amount).trimEnd('0').trimEnd('.')
     return if (rounded.isEmpty()) "0" else rounded
 }

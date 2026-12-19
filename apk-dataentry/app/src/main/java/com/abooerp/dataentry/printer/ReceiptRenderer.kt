@@ -42,6 +42,8 @@ data class ReceiptData(
     val sypPayment: SypPayment? = null,
     /** Branch-specific contact line; null = the company default numbers. */
     val contactNumbers: String? = null,
+    /** Display exchange rate (SYP per 1 USD); > 0 prints "16$ / 2,352 SY". */
+    val sypRate: Double = 0.0,
 )
 
 /**
@@ -96,7 +98,8 @@ object ReceiptRenderer {
         // one thing pushing the legal strip off the bottom of a fixed-width
         // receipt, so it stays at the approved size while the rest grew —
         // and then 10% under it, to stop the legal strip being crowded.
-        val moneyPaint = textPaint(25f * 0.9f, bold = true)
+        // A little smaller when each amount also carries its pounds value.
+        val moneyPaint = textPaint(25f * 0.9f * (if (data.sypRate > 0 && data.sypPayment == null) 0.88f else 1f), bold = true)
         // Receiver block and the phone lines: 10% under the enlarged body
         // text. Both phones use it, not just the receiver's, so the two
         // address blocks still read as a matched pair.
@@ -108,6 +111,9 @@ object ReceiptRenderer {
         fun money(usdAmount: Double, sypAmount: Double?): String =
             if (syp != null && sypAmount != null) {
                 "${trimmed(sypAmount)} ل.س (${trimmed(usdAmount)} USD)"
+            } else if (data.currencyCode == "USD") {
+                // Dollar symbol instead of the word "USD", plus the pounds value.
+                com.abooerp.dataentry.data.formatUsdWithSyp(usdAmount, data.sypRate)
             } else {
                 "${trimmed(usdAmount)} ${data.currencyCode}"
             }
@@ -302,7 +308,9 @@ object ReceiptRenderer {
     }
 
     private fun trimmed(amount: Double): String {
-        val rounded = "%.2f".format(amount).trimEnd('0').trimEnd('.')
+        // Locale.US: the default (Arabic) locale prints "٢,٠٠", which the
+        // trimEnd('0') below cannot strip — hence the stray ",٠٠" on receipts.
+        val rounded = "%.2f".format(java.util.Locale.US, amount).trimEnd('0').trimEnd('.')
         return rounded.ifEmpty { "0" }
     }
 }

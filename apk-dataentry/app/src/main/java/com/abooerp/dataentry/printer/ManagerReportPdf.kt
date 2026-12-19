@@ -283,7 +283,7 @@ object ManagerReportPdf {
     private fun money(raw: String?): String {
         val v = raw?.toDoubleOrNull() ?: return ""
         if (v == 0.0) return ""
-        val s = "%.2f".format(v).trimEnd('0').trimEnd('.')
+        val s = "%.2f".format(java.util.Locale.US, v).trimEnd('0').trimEnd('.')
         return s.ifEmpty { "0" }
     }
 }
