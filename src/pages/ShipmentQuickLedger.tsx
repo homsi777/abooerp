@@ -870,12 +870,18 @@ function LedgerMoneyInput(props: {
   onChange: (value: string) => void;
 }) {
   const [focused, setFocused] = useState(false);
+  const shown = focused ? props.value : formatUsdWithSyp(props.value, props.rate);
+  // الخانة بعرض ثابت: كلما طال النص صغّرنا الخط تدريجياً حتى لا يُقصّ الرقم.
+  const len = shown.length;
+  const fontSize = len <= 11 ? undefined : len <= 14 ? '12px' : len <= 17 ? '10.5px' : len <= 21 ? '9px' : '8px';
   return (
     <input
       data-ledger-field="true"
       inputMode="decimal"
       dir="ltr"
-      value={focused ? props.value : formatUsdWithSyp(props.value, props.rate)}
+      title={shown}
+      style={fontSize ? { fontSize, paddingInline: '2px' } : undefined}
+      value={shown}
       disabled={props.disabled}
       onFocus={() => {
         setFocused(true);
