@@ -47,6 +47,7 @@ fun ShiftDashboardScreen(
     onLogout: () -> Unit,
 ) {
     val shift by viewModel.shift.collectAsStateWithLifecycle()
+    val sypRate by viewModel.sypRate.collectAsStateWithLifecycle()
     val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
     val shiftError by viewModel.shiftError.collectAsStateWithLifecycle()
     val shiftBusy by viewModel.shiftBusy.collectAsStateWithLifecycle()
@@ -113,6 +114,7 @@ fun ShiftDashboardScreen(
                         shift = shift!!,
                         pendingCount = pendingCount,
                         busy = shiftBusy,
+                        sypRate = sypRate,
                         onOpenLedger = onOpenLedger,
                         onCloseShift = { showCloseConfirm = true },
                     )
@@ -342,12 +344,12 @@ private fun RejectedShiftCard(shift: Shift, busy: Boolean, onOpenShift: (opening
 }
 
 @Composable
-private fun OpenShiftContent(shift: Shift, pendingCount: Int, busy: Boolean = false, onOpenLedger: () -> Unit, onCloseShift: () -> Unit) {
+private fun OpenShiftContent(shift: Shift, pendingCount: Int, busy: Boolean = false, sypRate: Double = 0.0, onOpenLedger: () -> Unit, onCloseShift: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Text("رصيد الوردية الحالي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             shift.balances.forEach { balance ->
-                BalanceCard(balance, modifier = Modifier.weight(1f))
+                BalanceCard(balance, sypRate, modifier = Modifier.weight(1f))
             }
         }
 
@@ -424,7 +426,7 @@ private fun PendingConfirmationCard(shift: Shift) {
 }
 
 @Composable
-private fun BalanceCard(balance: CurrencyBalance, modifier: Modifier = Modifier) {
+private fun BalanceCard(balance: CurrencyBalance, sypRate: Double, modifier: Modifier = Modifier) {
     val accent = if (balance.currencyCode == "USD") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
     val container = if (balance.currencyCode == "USD") MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer
     val onContainer = if (balance.currencyCode == "USD") MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onPrimaryContainer
@@ -436,7 +438,12 @@ private fun BalanceCard(balance: CurrencyBalance, modifier: Modifier = Modifier)
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Text(currencyLabel(balance.currencyCode), style = MaterialTheme.typography.labelMedium, color = onContainer.copy(alpha = 0.8f))
-            Text(formatAmount(balance.amount), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = accent)
+            Text(
+                if (balance.currencyCode == "USD") com.abooerp.dataentry.data.formatUsdWithSyp(balance.amount, sypRate) else formatAmount(balance.amount),
+                style = if (balance.currencyCode == "USD" && sypRate > 0) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+            )
         }
     }
 }

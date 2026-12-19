@@ -207,6 +207,13 @@ class ShiftViewModel(
     private val _rows = MutableStateFlow<List<LedgerRow>>(emptyList())
     val rows: StateFlow<List<LedgerRow>> = _rows.asStateFlow()
 
+    private val _sypRate = MutableStateFlow(authStorage.getSypRate())
+    val sypRate: StateFlow<Double> = _sypRate.asStateFlow()
+    fun setSypRate(rate: Double) {
+        authStorage.saveSypRate(rate)
+        _sypRate.value = if (rate > 0) rate else 0.0
+    }
+
     private val _pendingCount = MutableStateFlow(0)
     val pendingCount: StateFlow<Int> = _pendingCount.asStateFlow()
 

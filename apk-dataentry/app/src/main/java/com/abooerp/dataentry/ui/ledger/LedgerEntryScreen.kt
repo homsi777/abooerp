@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.abooerp.dataentry.data.formatUsdWithSyp
 import com.abooerp.dataentry.data.LedgerRow
 import com.abooerp.dataentry.data.QueuedRowStatus
 import com.abooerp.dataentry.data.toWesternDigits
@@ -82,6 +83,8 @@ fun LedgerEntryScreen(
     var lastRateText by remember { mutableStateOf("") }
     var askingRate by remember { mutableStateOf(false) }
     var showRecords by remember { mutableStateOf(false) }
+    val sypRate by viewModel.sypRate.collectAsStateWithLifecycle()
+    var editingDisplayRate by remember { mutableStateOf(false) }
     var shareError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
 
@@ -96,6 +99,7 @@ fun LedgerEntryScreen(
         TodayRecordsSheet(
             allRows = allRows,
             todayIso = todayIso,
+            sypRate = sypRate,
             onRetryFailed = { viewModel.retryFailedRows() },
             onReprint = { viewModel.reprintRow(it) },
             onShare = { row ->
@@ -103,6 +107,15 @@ fun LedgerEntryScreen(
                 if (result is ReceiptSharer.ShareResult.Failure) shareError = result.message
             },
             onDismiss = { showRecords = false },
+        )
+    }
+
+    if (editingDisplayRate) {
+        ExchangeRateDialog(
+            initialText = if (sypRate > 0) "%.0f".format(sypRate) else "",
+            message = "كم ليرة سورية تساوي 1 دولار؟ تظهر بجانب كل مبلغ بالدولار.",
+            onConfirm = { rate, _ -> viewModel.setSypRate(rate); editingDisplayRate = false },
+            onDismiss = { editingDisplayRate = false },
         )
     }
 
@@ -145,6 +158,9 @@ fun LedgerEntryScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") }
                 },
                 actions = {
+                    TextButton(onClick = { editingDisplayRate = true }) {
+                        Text(if (sypRate > 0) "1$=${"%,.0f".format(sypRate)}" else "سعر الصرف")
+                    }
                     TextButton(onClick = { showRecords = true }) {
                         Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -195,6 +211,7 @@ fun LedgerEntryScreen(
                     destinationQuickCodes = quickCodes,
                     currency = currency,
                     exchangeRate = exchangeRate,
+                    sypRate = sypRate,
                     nextReceiptNo = nextReceiptNo,
                     onSave = { r ->
                         viewModel.addRow(
@@ -230,6 +247,7 @@ private fun QuickEntryStrip(
     destinationQuickCodes: Map<String, String>,
     currency: String,
     exchangeRate: Double,
+    sypRate: Double,
     nextReceiptNo: Long?,
     onSave: (NewRowInput) -> Unit,
 ) {
@@ -334,12 +352,12 @@ private fun QuickEntryStrip(
                     NextField(weightKg, { weightKg = it }, "الوزن كغ", null, focusManager, Modifier.weight(1f), KeyboardType.Decimal)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MoneyField(collectAmount, { collectAmount = it }, "تحصيل", focusManager, exchangeRate, Modifier.weight(1f))
-                    MoneyField(prepaidAmount, { prepaidAmount = it }, "دفع مسبق", focusManager, exchangeRate, Modifier.weight(1f))
+                    MoneyField(collectAmount, { collectAmount = it }, "تحصيل", focusManager, exchangeRate, sypRate, Modifier.weight(1f))
+                    MoneyField(prepaidAmount, { prepaidAmount = it }, "دفع مسبق", focusManager, exchangeRate, sypRate, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MoneyField(hawalaAmount, { hawalaAmount = it }, "حوالة", focusManager, exchangeRate, Modifier.weight(1f))
-                    MoneyField(hawalaFee, { hawalaFee = it }, "أجرة الحوالة", focusManager, exchangeRate, Modifier.weight(1f))
+                    MoneyField(hawalaAmount, { hawalaAmount = it }, "حوالة", focusManager, exchangeRate, sypRate, Modifier.weight(1f))
+                    MoneyField(hawalaFee, { hawalaFee = it }, "أجرة الحوالة", focusManager, exchangeRate, sypRate, Modifier.weight(1f))
                 }
 
                 OutlinedTextField(
@@ -410,6 +428,7 @@ private fun NextField(
 private fun TodayRecordsSheet(
     allRows: List<LedgerRow>,
     todayIso: String,
+    sypRate: Double,
     onRetryFailed: () -> Unit,
     onReprint: (LedgerRow) -> Unit,
     onShare: (LedgerRow) -> Unit,
@@ -482,7 +501,7 @@ private fun TodayRecordsSheet(
             } else {
                 LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     items(rows, key = { it.id }) { row ->
-                        CompactRowLine(row, onReprint = { onReprint(row) }, onShare = { onShare(row) })
+                        CompactRowLine(row, sypRate, onReprint = { onReprint(row) }, onShare = { onShare(row) })
                     }
                 }
             }
@@ -514,11 +533,21 @@ private fun MoneyField(
     label: String,
     focusManager: FocusManager,
     exchangeRate: Double,
+    sypRate: Double = 0.0,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
         NextField(value, { onValueChange(toWesternDigits(it)) }, label, null, focusManager, Modifier.fillMaxWidth(), KeyboardType.Decimal)
         val amount = value.toDoubleOrNull()
+        if (exchangeRate <= 0 && sypRate > 0 && amount != null && amount > 0) {
+            // Entering dollars: show the pounds equivalent right under the field.
+            Text(
+                formatUsdWithSyp(amount, sypRate),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+            )
+        }
         if (exchangeRate > 0 && amount != null && amount > 0) {
             Text(
                 "≈ ${"%.2f".format(amount / exchangeRate)} USD",
@@ -535,6 +564,7 @@ private fun MoneyField(
 @Composable
 private fun ExchangeRateDialog(
     initialText: String,
+    message: String = "كم ليرة سورية مقابل 1 دولار لهذه الشحنة؟",
     onConfirm: (Double, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -547,7 +577,7 @@ private fun ExchangeRateDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "كم ليرة سورية مقابل 1 دولار لهذه الشحنة؟",
+                    message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -633,7 +663,7 @@ private fun CurrencyToggle(label: String, selected: Boolean, onClick: () -> Unit
 }
 
 @Composable
-private fun CompactRowLine(row: LedgerRow, onReprint: () -> Unit, onShare: () -> Unit) {
+private fun CompactRowLine(row: LedgerRow, sypRate: Double, onReprint: () -> Unit, onShare: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -659,7 +689,10 @@ private fun CompactRowLine(row: LedgerRow, onReprint: () -> Unit, onShare: () ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(horizontalAlignment = Alignment.End) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${amountText(row.collectAmount + row.hawalaAmount + row.hawalaFee)} ${row.currencyCode}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        if (row.currencyCode == "USD") formatUsdWithSyp(row.collectAmount + row.hawalaAmount + row.hawalaFee, sypRate)
+                        else "${amountText(row.collectAmount + row.hawalaAmount + row.hawalaFee)} ${row.currencyCode}",
+                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     SyncStatusIcon(row.syncStatus)
                 }
                 Text(row.createdAt, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

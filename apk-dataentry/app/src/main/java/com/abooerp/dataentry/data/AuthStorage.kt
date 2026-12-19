@@ -49,6 +49,12 @@ class AuthStorage(context: Context) {
     }
     fun getEmployeeName(): String? = sharedPreferences.getString("employee_name", null)
 
+    /** Display-only exchange rate (SYP per 1 USD) shown beside USD amounts. */
+    fun saveSypRate(rate: Double) {
+        sharedPreferences.edit().putString("syp_display_rate", if (rate > 0) rate.toString() else "").apply()
+    }
+    fun getSypRate(): Double = sharedPreferences.getString("syp_display_rate", null)?.toDoubleOrNull() ?: 0.0
+
     fun saveUserId(userId: String) {
         sharedPreferences.edit().putString("user_id", userId).apply()
     }
