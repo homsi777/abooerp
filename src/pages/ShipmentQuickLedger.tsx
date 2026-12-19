@@ -4830,10 +4830,10 @@ export default function ShipmentQuickLedger() {
           </div>
         )}
         <div><strong>{stats.rowCount}</strong><span>{stats.searchActive ? 'أسطر البحث' : 'عدد الأسطر'}</span></div>
-        <div><strong>USD {formatUsdAmount(stats.collectionUsd)}</strong><span>التحصيل</span></div>
-        <div><strong>USD {formatUsdAmount(stats.prepaidUsd)}</strong><span>دفع مسبق</span></div>
-        <div><strong>USD {formatUsdAmount(stats.hawalaUsd)}</strong><span>حوالة</span></div>
-        <div><strong>USD {formatUsdAmount(stats.transferFeeUsd)}</strong><span>أجور الحوالة</span></div>
+        <div><strong><bdi dir="ltr">USD {formatUsdAmount(stats.collectionUsd)}{sypRate > 0 && stats.collectionUsd > 0 ? ` / ${Math.round(stats.collectionUsd * sypRate).toLocaleString('en-US')} SY` : ''}</bdi></strong><span>التحصيل</span></div>
+        <div><strong><bdi dir="ltr">USD {formatUsdAmount(stats.prepaidUsd)}{sypRate > 0 && stats.prepaidUsd > 0 ? ` / ${Math.round(stats.prepaidUsd * sypRate).toLocaleString('en-US')} SY` : ''}</bdi></strong><span>دفع مسبق</span></div>
+        <div><strong><bdi dir="ltr">USD {formatUsdAmount(stats.hawalaUsd)}{sypRate > 0 && stats.hawalaUsd > 0 ? ` / ${Math.round(stats.hawalaUsd * sypRate).toLocaleString('en-US')} SY` : ''}</bdi></strong><span>حوالة</span></div>
+        <div><strong><bdi dir="ltr">USD {formatUsdAmount(stats.transferFeeUsd)}{sypRate > 0 && stats.transferFeeUsd > 0 ? ` / ${Math.round(stats.transferFeeUsd * sypRate).toLocaleString('en-US')} SY` : ''}</bdi></strong><span>أجور الحوالة</span></div>
         <div><strong>{formatWeightKgTons(stats.totalWeightKg)}</strong><span>إجمالي الوزن</span></div>
         {duplicateReceiptRowIds.size > 0 && (
           <div className="quick-ledger-stat-warn">
