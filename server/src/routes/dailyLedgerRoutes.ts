@@ -290,6 +290,8 @@ export function createDailyLedgerRouter(
     // Issued by /parcels/receipt-numbers/reserve and carried in the label's
     // QR code — tablet rows only.
     tabletReceiptNo: z.coerce.number().int().nullable().optional(),
+    // هاتف المستلم — يُطبَّع إلى +963… في المستودع.
+    receiverPhone: z.string().max(40).optional(),
     destination: z.string().optional(),
     parcelType: z.string().optional(),
     parcelCount: z.coerce.number().int().min(1).nullable().optional(),

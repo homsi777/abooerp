@@ -6,6 +6,7 @@ import type { DataScope } from '../utils/scope.js';
 import { appendAgentPrintDocumentScope } from '../utils/agentDocumentationScope.js';
 import { incomingRowCondition, type BranchVisibility } from '../utils/branchVisibility.js';
 import { resolveFleetFromDispatchDefinition } from './dailyLedgerDispatchRepository.js';
+import { normalizePhoneE164 } from '../utils/phone.js';
 
 function normalizeLedgerReceiptNo(value: string | null | undefined): string {
   return String(value ?? '').trim().replace(/\s+/g, ' ');
@@ -300,6 +301,7 @@ export type DailyLedgerRow = {
   weight_kg: string | null;
   sender_name: string;
   receiver_name: string;
+  receiver_phone?: string | null;
   collect_amount_usd: string;
   prepaid_amount_usd: string;
   hawala_amount_usd: string;
@@ -472,6 +474,8 @@ export interface DailyLedgerUpsertInput {
    *  encoded in the parcel label's QR. Null for anything typed in the
    *  browser, where agents keep their own paper numbering. */
   tabletReceiptNo?: number | null;
+  /** هاتف المستلم بصيغة دولية؛ undefined = لا تغيّر القيمة المخزنة. */
+  receiverPhone?: string;
   destination?: string;
   parcelType?: string;
   parcelCount?: number | null;
@@ -643,6 +647,7 @@ export class DailyLedgerRepository {
         r.weight_kg,
         r.sender_name,
         r.receiver_name,
+        r.receiver_phone,
         r.collect_amount_usd,
         r.prepaid_amount_usd,
         r.hawala_amount_usd,
@@ -1206,7 +1211,8 @@ export class DailyLedgerRepository {
             unit_price_usd = $23,
             line_total_usd = $24,
             price_source = $25,
-            suggested_unit_price_usd = $26
+            suggested_unit_price_usd = $26,
+            receiver_phone = coalesce($27::text, r.receiver_phone)
           from daily_ledger_sessions s
           join branches b on b.id = s.branch_id
           where r.id = $1
@@ -1262,6 +1268,7 @@ export class DailyLedgerRepository {
             input.lineTotalUsd ?? null,
             input.priceSource ?? null,
             input.suggestedUnitPriceUsd ?? null,
+            input.receiverPhone === undefined ? null : normalizePhoneE164(input.receiverPhone),
           ],
         );
         if (!updated.rows.length) {
@@ -1326,9 +1333,10 @@ export class DailyLedgerRepository {
           line_total_usd,
           price_source,
           suggested_unit_price_usd,
-          tablet_receipt_no
+          tablet_receipt_no,
+          receiver_phone
         )
-        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$27,$28,$29,$30,$31,$32,$33,$34)
+        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$27,$28,$29,$30,$31,$32,$33,$34,$35)
         returning
           daily_ledger_rows.*,
           $18::uuid as branch_id,
@@ -1382,6 +1390,7 @@ export class DailyLedgerRepository {
           input.priceSource ?? null,
           input.suggestedUnitPriceUsd ?? null,
           input.tabletReceiptNo ?? null,
+          normalizePhoneE164(input.receiverPhone),
         ],
       );
 

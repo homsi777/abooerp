@@ -97,6 +97,7 @@ import {
   sortRemoteRowsChronological,
 } from '../lib/shipping/dailyLedgerRowFilter';
 import type { DailyLedgerEditingScope, RemoteDailyLedgerRow } from '../lib/shipping/dailyLedgerTypes';
+import { normalizePhoneE164, phoneToLocalDisplay } from '../lib/shipping/phoneNormalize';
 import {
   savePrintDocumentation,
   type PrintDocumentationRowSnapshot,
@@ -145,6 +146,8 @@ type LedgerRow = {
   weightKg: string;
   sender: string;
   receiver: string;
+  /** هاتف المستلم كما يظهر للمستخدم (09…) — الكود الدولي +963 يُضاف عند الحفظ ولا يظهر. */
+  receiverPhone: string;
   collectAmount: string;
   prepaidAmount: string;
   receiverCollect: string;
@@ -277,6 +280,7 @@ function createEmptyRow(id: number): LedgerRow {
     weightKg: '',
     sender: '',
     receiver: '',
+    receiverPhone: '',
     collectAmount: '',
     prepaidAmount: '',
     receiverCollect: '',
@@ -1018,6 +1022,7 @@ export default function ShipmentQuickLedger() {
           normalizeName(row.destination ?? '').includes(needle) ||
           normalizeName(row.sender ?? '').includes(needle) ||
           normalizeName(row.receiver ?? '').includes(needle) ||
+          String(row.receiverPhone ?? '').replace(/\D/g, '').includes(needle.replace(/\D/g, '') || '\u0000') ||
           normalizeName(row.receiptNo ?? '').includes(needle) ||
           normalizeName(row.notes ?? '').includes(needle) ||
           normalizeName(row.parcelType ?? '').includes(needle) ||
@@ -1166,6 +1171,7 @@ export default function ShipmentQuickLedger() {
             normalizeName(row.destination ?? '').includes(needle) ||
             normalizeName(row.sender_name ?? '').includes(needle) ||
             normalizeName(row.receiver_name ?? '').includes(needle) ||
+            String(row.receiver_phone ?? '').replace(/\D/g, '').includes(needle.replace(/\D/g, '') || '\u0000') ||
             normalizeName(row.receipt_no ?? '').includes(needle) ||
             normalizeName(row.notes ?? '').includes(needle) ||
             normalizeName(row.parcel_type ?? '').includes(needle) ||
@@ -1429,6 +1435,7 @@ export default function ShipmentQuickLedger() {
     weightKg: remote.weight_kg == null ? '' : String(remote.weight_kg),
     sender: remote.sender_name ?? '',
     receiver: remote.receiver_name ?? '',
+    receiverPhone: phoneToLocalDisplay(remote.receiver_phone),
     collectAmount: remoteCollectAmountLabel(remote),
     prepaidAmount: String(remote.prepaid_amount_usd ?? ''),
     receiverCollect: String(remote.hawala_amount_usd ?? ''),
@@ -1572,6 +1579,7 @@ export default function ShipmentQuickLedger() {
           weightKg: parseWeightKg(latestRow.weightKg) ?? null,
           senderName: latestRow.sender,
           receiverName: latestRow.receiver,
+          receiverPhone: normalizePhoneE164(latestRow.receiverPhone),
           collectAmountUsd: parseUsd(latestRow.collectAmount),
           prepaidAmountUsd: parseUsd(latestRow.prepaidAmount),
           hawalaAmountUsd: parseUsd(latestRow.receiverCollect),
@@ -1803,6 +1811,7 @@ export default function ShipmentQuickLedger() {
     weightKg: row.weightKg,
     sender: row.sender,
     receiver: row.receiver,
+    receiverPhone: row.receiverPhone,
     collectAmount: row.collectAmount,
     prepaidAmount: row.prepaidAmount,
     receiverCollect: row.receiverCollect,
@@ -1833,6 +1842,7 @@ export default function ShipmentQuickLedger() {
       weightKg: String(payload.weightKg ?? ''),
       sender: String(payload.sender ?? ''),
       receiver: String(payload.receiver ?? ''),
+      receiverPhone: String(payload.receiverPhone ?? ''),
       collectAmount: String(payload.collectAmount ?? ''),
       prepaidAmount: String(payload.prepaidAmount ?? ''),
       receiverCollect: String(payload.receiverCollect ?? ''),
@@ -4805,6 +4815,7 @@ export default function ShipmentQuickLedger() {
               <th className="col-money">دفع مسبق $</th>
               <th className="wide col-sender">المرسل</th>
               <th className="wide col-receiver">المرسل إليه</th>
+              <th className="col-receiver-phone">هاتف المستلم</th>
               {destinationSort === 'asc' ? (
                 <th
                   className="quick-ledger-sortable-th is-sorted col-dest"
@@ -5064,6 +5075,21 @@ export default function ShipmentQuickLedger() {
                       disabled={locked}
                       onFocus={() => setActiveRowId(row.id)}
                       onKeyDown={focusNext}
+                    />
+                  </td>
+                  <td className="col-receiver-phone">
+                    <input
+                      data-ledger-field="true"
+                      type="tel"
+                      inputMode="tel"
+                      dir="ltr"
+                      value={row.receiverPhone}
+                      disabled={locked}
+                      placeholder="09xxxxxxxx"
+                      onFocus={() => setActiveRowId(row.id)}
+                      onKeyDown={focusNext}
+                      onBlur={() => flushRowSave(row.id)}
+                      onChange={(e) => updateRow(row.id, 'receiverPhone', e.target.value)}
                     />
                   </td>
                   <td className="quick-ledger-dest-cell col-dest">

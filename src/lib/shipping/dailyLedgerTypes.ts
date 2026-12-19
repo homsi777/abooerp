@@ -9,6 +9,8 @@ export type RemoteDailyLedgerRow = {
   weight_kg: string | null;
   sender_name: string;
   receiver_name: string;
+  /** هاتف المستلم بصيغة دولية (+963…) */
+  receiver_phone?: string | null;
   collect_amount_usd: string;
   prepaid_amount_usd: string;
   hawala_amount_usd: string;
