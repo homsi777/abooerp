@@ -145,6 +145,10 @@ data class LedgerRow(
     val receiverPhone: String = "",
     /** Set only when the customer paid in Syrian pounds. */
     val sypPayment: SypPayment? = null,
+    /** yyyy-MM-dd the row belongs to — lets the records sheet filter by day. */
+    val ledgerDate: String = "",
+    /** "yyyy-MM-dd HH:mm" of the original entry — what receipts/labels print. */
+    val enteredAt: String = "",
 )
 
 // Offline-first queue: every row is written here THE INSTANT it's entered
@@ -273,4 +277,8 @@ data class QueuedLedgerRow(
      *  the office needs but has no business being printed on the customer's
      *  receipt — the receipt shows the pounds figures in their own fields. */
     val userNotes: String = "",
+    /** Device clock at the moment the row was entered. Printing and PDF export
+     *  must show THIS, never the moment of printing. 0 = row adopted from the
+     *  server (no local entry time known). */
+    val enteredAtMillis: Long = 0L,
 )

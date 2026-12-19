@@ -49,8 +49,18 @@ fun ShipmentHistoryScreen(
     // this branch's city (read-only; the server decides what qualifies).
     var tab by remember { mutableIntStateOf(0) }
     val incoming = tab == 1
-    val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
-    var selectedDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    // The date picker works in UTC midnights; formatting them with the phone's
+    // local zone shifted the requested day (and the initial "today" too).
+    // Keep ONE convention: selectedDateMillis is always a UTC-midnight value
+    // and is formatted with a UTC formatter.
+    val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") } }
+    var selectedDateMillis by remember {
+        mutableStateOf(
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()).let { today ->
+                dateFormat.parse(today)?.time ?: System.currentTimeMillis()
+            },
+        )
+    }
     var showDatePicker by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -59,6 +69,12 @@ fun ShipmentHistoryScreen(
     // live only in the local queue; look them up by server id for display.
     var phonesById by remember { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) }
     val scope = rememberCoroutineScope()
+    // Only the LATEST request may publish its result. Before, changing the
+    // date/tab quickly (or the date dialog + refresh) left several requests
+    // in flight and whichever answered last won — so an old day's empty or
+    // stale answer could overwrite the day on screen, and rows seemed to
+    // vanish and reappear at random.
+    var loadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     // Employees who entered rows in the loaded day, with row counts.
     val entryUsers = remember(rows) {
@@ -77,16 +93,28 @@ fun ShipmentHistoryScreen(
             return
         }
         val dateIso = dateFormat.format(Date(selectedDateMillis))
-        scope.launch {
+        loadJob?.cancel()
+        // Never keep showing the previous day's rows under the new date.
+        rows = emptyList()
+        loadJob = scope.launch {
             isLoading = true
             errorMessage = null
             try {
-                val response = if (incoming) {
+                suspend fun fetch() = if (incoming) {
                     // Other branches may have entered through the desktop
                     // ledger, so no tablet line-label filter here.
                     apiService.getLedgerRows(branchId, dateIso, dateIso, null, 500, "incoming")
                 } else {
                     apiService.getLedgerRows(branchId, dateIso, dateIso, TABLET_INTAKE_LINE_LABEL)
+                }
+                // One automatic retry for a transient network/server hiccup.
+                val response = try {
+                    fetch()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    kotlinx.coroutines.delay(800)
+                    fetch()
                 }
                 if (response.success && response.data != null) {
                     rows = response.data.sortedByDescending { it.rowNo }
@@ -97,10 +125,14 @@ fun ShipmentHistoryScreen(
                 } else {
                     errorMessage = response.error ?: "تعذر جلب السجلات"
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // superseded by a newer request — it owns the screen now
             } catch (e: Exception) {
                 errorMessage = "تعذر الاتصال بالخادم: ${e.message}"
             } finally {
-                isLoading = false
+                // A cancelled (superseded) request must not clear the
+                // spinner that now belongs to the newer one.
+                if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job] === loadJob) isLoading = false
             }
         }
     }

@@ -13,8 +13,8 @@ android {
     applicationId = "com.abooerp.dataentry"
     minSdk = 24
     targetSdk = 36
-    versionCode = 47
-    versionName = "2.2.7"
+    versionCode = 48
+    versionName = "2.2.8"
     multiDexEnabled = true
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

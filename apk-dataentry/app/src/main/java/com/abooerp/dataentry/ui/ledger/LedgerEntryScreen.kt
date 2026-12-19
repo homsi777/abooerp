@@ -61,7 +61,11 @@ fun LedgerEntryScreen(
     onBack: () -> Unit,
     onOpenPrinterSettings: () -> Unit,
 ) {
-    val rows by viewModel.rows.collectAsStateWithLifecycle()
+    val allRows by viewModel.rows.collectAsStateWithLifecycle()
+    // The device queue keeps every row ever entered (thousands after a month),
+    // so the working screen counts TODAY only; the records sheet filters by date.
+    val todayIso = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) }
+    val rows = remember(allRows, todayIso) { allRows.filter { it.ledgerDate == todayIso } }
     val quickCodes by viewModel.destinationQuickCodes.collectAsStateWithLifecycle()
     val saveState by viewModel.saveState.collectAsStateWithLifecycle()
     val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
@@ -90,7 +94,8 @@ fun LedgerEntryScreen(
 
     if (showRecords) {
         TodayRecordsSheet(
-            rows = rows,
+            allRows = allRows,
+            todayIso = todayIso,
             onRetryFailed = { viewModel.retryFailedRows() },
             onReprint = { viewModel.reprintRow(it) },
             onShare = { row ->
@@ -403,21 +408,35 @@ private fun NextField(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TodayRecordsSheet(
-    rows: List<LedgerRow>,
+    allRows: List<LedgerRow>,
+    todayIso: String,
     onRetryFailed: () -> Unit,
     onReprint: (LedgerRow) -> Unit,
     onShare: (LedgerRow) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val failedCount = rows.count { it.syncStatus == QueuedRowStatus.FAILED }
+    // Defaults to today; the employee can pick any earlier day to look back.
+    var selectedIso by remember { mutableStateOf(todayIso) }
+    var showPicker by remember { mutableStateOf(false) }
+    val isToday = selectedIso == todayIso
+    val rows = remember(allRows, selectedIso) { allRows.filter { it.ledgerDate == selectedIso } }
+    // Failed rows from ANY day must stay retryable, not only the visible day.
+    val failedCount = allRows.count { it.syncStatus == QueuedRowStatus.FAILED }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             Text(
-                if (rows.isEmpty()) "سجلات اليوم" else "سجلات اليوم — ${rows.size} سطر",
+                (if (isToday) "سجلات اليوم" else "سجلات $selectedIso") + if (rows.isEmpty()) "" else " — ${rows.size} سطر",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(selected = isToday, onClick = { selectedIso = todayIso }, label = { Text("اليوم") })
+                OutlinedButton(onClick = { showPicker = true }) { Text(if (isToday) "اختيار تاريخ آخر" else selectedIso) }
+            }
             if (failedCount > 0) {
                 Button(
                     onClick = onRetryFailed,
@@ -435,7 +454,7 @@ private fun TodayRecordsSheet(
                 ) {
                     Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(10.dp))
-                    Text("لا توجد سطور مُدخلة بعد", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (isToday) "لا توجد سطور مُدخلة بعد" else "لا توجد سطور في هذا التاريخ", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
@@ -445,6 +464,21 @@ private fun TodayRecordsSheet(
                 }
             }
         }
+    }
+    if (showPicker) {
+        // The picker speaks UTC midnights; read/write the day with a UTC formatter.
+        val utc = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = utc.parse(selectedIso)?.time)
+        DatePickerDialog(
+            onDismissRequest = { showPicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { selectedIso = utc.format(java.util.Date(it)) }
+                    showPicker = false
+                }) { Text("تم") }
+            },
+            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("إلغاء") } },
+        ) { DatePicker(state = pickerState) }
     }
 }
 

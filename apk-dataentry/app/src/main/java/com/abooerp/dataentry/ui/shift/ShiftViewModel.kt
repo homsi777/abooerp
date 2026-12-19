@@ -120,7 +120,7 @@ class ShiftViewModel(
         val data = LabelData(
             companyName = COMPANY_NAME,
             sourceLabel = "المصدر: ${authStorage.getBranchLabel() ?: "-"}",
-            dateTime = printTimeFormat.format(Date()),
+            dateTime = row.enteredAt.ifBlank { printTimeFormat.format(Date()) },
             receiptNo = row.receiptNo,
             destination = row.destination,
             parcelType = row.parcelType,
@@ -157,7 +157,7 @@ class ShiftViewModel(
             companyName = COMPANY_NAME,
             branchLabel = authStorage.getBranchLabel() ?: "-",
             employeeName = employeeName,
-            dateTime = printTimeFormat.format(Date()),
+            dateTime = row.enteredAt.ifBlank { printTimeFormat.format(Date()) },
             receiptNo = row.receiptNo,
             destination = row.destination,
             parcelType = row.parcelType,
@@ -549,6 +549,7 @@ class ShiftViewModel(
                 receiverPhone = receiverPhone,
                 sypPayment = syp,
                 userNotes = notes,
+                enteredAtMillis = System.currentTimeMillis(),
             )
             queue = queue + queuedRow
             publishRows()
@@ -712,6 +713,13 @@ class ShiftViewModel(
         senderPhone = senderPhone,
         receiverPhone = receiverPhone,
         sypPayment = sypPayment,
+        ledgerDate = request.ledgerDate,
+        // Original entry time, not print time: a reprint/PDF made days later
+        // must still carry the day the shipment was actually entered.
+        enteredAt = when {
+            enteredAtMillis > 0 -> printTimeFormat.format(Date(enteredAtMillis))
+            else -> listOf(request.ledgerDate, serverCreatedAt?.takeLast(8)?.take(5) ?: "").filter { it.isNotBlank() }.joinToString(" ")
+        },
     )
 
     private fun LedgerRowRemote.toQueuedSynced(branch: String, today: String) = QueuedLedgerRow(
