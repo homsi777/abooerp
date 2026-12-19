@@ -31,6 +31,7 @@ import { queuePostShipmentsAction } from '../sync/localDeferredActions.js';
 import { runLocalSyncCycle } from '../sync/localSyncWorker.js';
 import type { GoodsPricingService } from '../services/goodsPricing/service.js';
 import { normalizeName } from '../services/dailyLedgerShipmentPostingService.js';
+import { normalizePhoneE164 } from '../utils/phone.js';
 
 const uuid = z.string().uuid();
 
@@ -1132,6 +1133,7 @@ export function createDailyLedgerRouter(
     weightKg: z.string().nullable().optional(),
     senderName: z.string().optional(),
     receiverName: z.string().optional(),
+    receiverPhone: z.string().max(40).optional(),
     collectAmountUsd: z.string().optional(),
     prepaidAmountUsd: z.string().optional(),
     hawalaAmountUsd: z.string().optional(),
@@ -1182,6 +1184,7 @@ export function createDailyLedgerRouter(
             weightKg: row.weightKg ?? null,
             senderName: row.senderName ?? '',
             receiverName: row.receiverName ?? '',
+            receiverPhone: normalizePhoneE164(row.receiverPhone),
             collectAmountUsd: row.collectAmountUsd ?? '0',
             prepaidAmountUsd: row.prepaidAmountUsd ?? '0',
             hawalaAmountUsd: row.hawalaAmountUsd ?? '0',
@@ -1299,6 +1302,7 @@ export function createDailyLedgerRouter(
     weightKg: z.string().nullable().optional(),
     senderName: z.string().optional(),
     receiverName: z.string().optional(),
+    receiverPhone: z.string().max(40).optional(),
     collectAmountUsd: z.string().optional(),
     prepaidAmountUsd: z.string().optional(),
     hawalaAmountUsd: z.string().optional(),
@@ -1361,6 +1365,7 @@ export function createDailyLedgerRouter(
             weightKg: row.weightKg ?? null,
             senderName: row.senderName ?? '',
             receiverName: row.receiverName ?? '',
+            receiverPhone: normalizePhoneE164(row.receiverPhone),
             collectAmountUsd: row.collectAmountUsd ?? '0',
             prepaidAmountUsd: row.prepaidAmountUsd ?? '0',
             hawalaAmountUsd: row.hawalaAmountUsd ?? '0',

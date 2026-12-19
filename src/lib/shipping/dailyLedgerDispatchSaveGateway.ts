@@ -10,6 +10,7 @@ export type DispatchSaveRowSnapshot = {
   weightKg: string | null;
   senderName: string;
   receiverName: string;
+  receiverPhone?: string;
   collectAmountUsd: string;
   prepaidAmountUsd: string;
   hawalaAmountUsd: string;

@@ -5,6 +5,7 @@ import {
 } from '../export/companyPrintHeader';
 import { remoteRowCollectionUsd } from './dailyLedgerPrintable';
 import type { RemoteDailyLedgerRow } from './dailyLedgerTypes';
+import { phoneToLocalDisplay } from './phoneNormalize';
 
 export type QuickLedgerPrintRow = {
   receiptNo: string;
@@ -14,6 +15,8 @@ export type QuickLedgerPrintRow = {
   weightKg: string;
   sender: string;
   receiver: string;
+  /** هاتف المستلم كما يُعرض (09…) — بدون +963 */
+  receiverPhone?: string;
   collectAmount: string;
   prepaidAmount: string;
   hawalaAmount: string;
@@ -40,6 +43,7 @@ export function remoteRowToPrint(row: RemoteDailyLedgerRow): QuickLedgerPrintRow
     weightKg: row.weight_kg == null ? '' : String(row.weight_kg),
     sender: row.sender_name ?? '',
     receiver: row.receiver_name ?? '',
+    receiverPhone: phoneToLocalDisplay(row.receiver_phone),
     collectAmount: collect > 0 ? String(collect) : String(row.collect_amount_usd ?? ''),
     prepaidAmount: String(row.prepaid_amount_usd ?? ''),
     hawalaAmount: String(row.hawala_amount_usd ?? ''),
@@ -94,6 +98,7 @@ export function buildQuickLedgerPrintHtml(
 <td class="col-money">${escapePrintHtml(row.prepaidAmount)}</td>
 <td class="col-party">${escapePrintHtml(row.sender)}</td>
 <td class="col-party">${escapePrintHtml(row.receiver)}</td>
+<td class="col-phone">${escapePrintHtml(row.receiverPhone ?? '')}</td>
 ${destCell}
 <td class="col-receipt">${escapePrintHtml(row.receiptNo)}</td>
 <td class="col-notes">${escapePrintHtml(row.notes)}</td>
@@ -101,7 +106,7 @@ ${destCell}
     })
     .join('');
 
-  const footColspan = entryOnly ? 4 : 5;
+  const footColspan = entryOnly ? 5 : 6;
   const footRow = `<tr class="totals-row">
 <td colspan="1">الإجمالي — ${rows.length} سطر / ${tons} طن</td>
 <td class="col-count">${fmt(totals.pieces)}</td>
@@ -148,7 +153,8 @@ ${destCell}
     .col-weight { width: 8%; min-width: 14mm; direction: ltr; font-size: 12px; font-variant-numeric: tabular-nums; }
     td.col-weight, th.col-weight { overflow: visible; padding-inline: 3px; }
     .col-party { width: 11%; text-align: right; }
-    .col-notes { width: 10%; text-align: right; white-space: normal; word-break: break-word; }
+    .col-phone { width: 9%; direction: ltr; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .col-notes { width: 9%; text-align: right; white-space: normal; word-break: break-word; }
     .col-money { width: 5.5%; direction: ltr; font-size: 12px; }
     th.col-money { font-size: 10px; line-height: 1.1; padding: 2px 1px; }
     tfoot { display: table-footer-group; }
@@ -169,6 +175,7 @@ ${destCell}
         <th class="col-money">دفع مسبق $</th>
         <th class="col-party">المرسل</th>
         <th class="col-party">المرسل إليه</th>
+        <th class="col-phone">هاتف المستلم</th>
         ${destHeader}
         <th class="col-receipt">رقم الإيصال</th>
         <th class="col-notes">ملاحظات</th>

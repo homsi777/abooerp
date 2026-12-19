@@ -8,6 +8,7 @@ import {
 import { buildDailyLedgerHeaderFields } from '../export/companyPrintHeader';
 import type { PrintDocumentationDetail, PrintDocumentationSummary } from './dailyLedgerDocumentationGateway';
 import { printTypeLabel } from './dailyLedgerDocumentationGateway';
+import { phoneToLocalDisplay } from './phoneNormalize';
 
 function num(value: string | number | null | undefined): number {
   const n = Number(String(value ?? '').replace(/[^\d.-]/g, ''));
@@ -41,6 +42,7 @@ function detailRowsTable(detail: PrintDocumentationDetail) {
       'دفع مسبق $',
       'المرسل',
       'المستلم',
+      'هاتف المستلم',
       'الجهة',
       'إيصال',
       'ملاحظات',
@@ -55,6 +57,7 @@ function detailRowsTable(detail: PrintDocumentationDetail) {
       row.prepaidAmountUsd || '—',
       row.senderName || '—',
       row.receiverName || '—',
+      phoneToLocalDisplay(row.receiverPhone) || '—',
       row.destination || '—',
       row.receiptNo || '—',
       row.notes || '—',
@@ -68,6 +71,7 @@ function detailRowsTable(detail: PrintDocumentationDetail) {
       totals.hawala.toLocaleString('en-US', { maximumFractionDigits: 2 }),
       totals.fee.toLocaleString('en-US', { maximumFractionDigits: 2 }),
       totals.prepaid.toLocaleString('en-US', { maximumFractionDigits: 2 }),
+      '',
       '',
       '',
       '',
