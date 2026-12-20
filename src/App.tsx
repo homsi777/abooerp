@@ -23,6 +23,8 @@ import TelegramSettings from './pages/settings/TelegramSettings';
 import FinanceHome from './pages/finance/FinanceHome';
 import FinanceSectionPending from './pages/finance/FinanceSectionPending';
 import Suppliers from './pages/finance/Suppliers';
+import AccountLedger from './pages/finance/AccountLedger';
+import AccountBalances from './pages/finance/AccountBalances';
 import Custody from './pages/finance/Custody';
 import VehicleTripProfitReport from './pages/finance/VehicleTripProfitReport';
 import CompanyMonthlyReport from './pages/finance/CompanyMonthlyReport';
@@ -501,6 +503,22 @@ export default function App() {
                     <Route path="reconciliation/agent-branch" element={<EmbeddedAgentBranchReconciliation />} />
                     <Route path="reconciliation/ledger" element={<EmbeddedLedgerAudit />} />
                   </Route>
+                  <Route
+                    path="/finance/account-ledger"
+                    element={
+                      <RequirePermission permission="finance.read">
+                        <AccountLedger />
+                      </RequirePermission>
+                    }
+                  />
+                  <Route
+                    path="/finance/account-balances"
+                    element={
+                      <RequirePermission permission="finance.read">
+                        <AccountBalances />
+                      </RequirePermission>
+                    }
+                  />
                   <Route
                     path="/finance/general-ledger"
                     element={
