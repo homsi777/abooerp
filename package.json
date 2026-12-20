@@ -120,7 +120,6 @@
     "@types/react": "^19.2.14",
     "@types/react-data-grid": "^4.0.12",
     "@types/react-dom": "^19.2.3",
-    "@wppconnect-team/wppconnect": "^2.3.5",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
