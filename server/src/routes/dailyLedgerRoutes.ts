@@ -39,11 +39,14 @@ function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+const TABLET_QUEUE_MAX_PAST_DAYS = 14;
+
 function assertLedgerDateAllowed(
   roleCode: string,
   userType: string,
   ledgerDate: string,
   permissions: string[] = [],
+  tabletQueuedRow = false,
 ) {
   const today = todayIsoDate();
   const isAdmin = roleCode === 'admin' || userType === 'admin';
@@ -55,6 +58,16 @@ function assertLedgerDateAllowed(
     permissions.includes('daily_ledger.backdate.create');
   const canUseFutureDates =
     isManager || permissions.includes('shipments.ledger.future_dates');
+  // Rows typed offline on the data-entry tablet carry a tablet receipt number and
+  // are sent whenever the device next has a working session, possibly days later.
+  // Refusing them stranded real shipments on the device forever, so they are
+  // accepted for a bounded window (never beyond +1 day, which only covers the
+  // UTC-vs-local midnight gap) without opening past dates in general.
+  if (tabletQueuedRow && /^\d{4}-\d{2}-\d{2}$/.test(ledgerDate)) {
+    const dayMs = 86_400_000;
+    const diffDays = Math.round((Date.parse(ledgerDate) - Date.parse(today)) / dayMs);
+    if (diffDays >= -TABLET_QUEUE_MAX_PAST_DAYS && diffDays <= 1) return;
+  }
   if (ledgerDate > today && !canUseFutureDates) {
     throw new Error('لا يمكن إدخال بيانات بتاريخ مستقبلي — يلزم صلاحية تاريخ مستقبلي لدفتر الشحن.');
   }
@@ -391,7 +404,13 @@ export function createDailyLedgerRouter(
       ownerUserId: string | null | undefined;
     },
   ) {
-    assertLedgerDateAllowed(ctx.roleCode, ctx.userType, input.ledgerDate, getRequestPermissions(req));
+    assertLedgerDateAllowed(
+      ctx.roleCode,
+      ctx.userType,
+      input.ledgerDate,
+      getRequestPermissions(req),
+      input.tabletReceiptNo != null,
+    );
     const branchBypass =
       ctx.roleCode === 'admin' || ctx.userType === 'admin' || canAccessAnyCompanyBranch(ctx.roleCode, ctx.userType);
     if (ctx.allowedBranchIds.length && !ctx.allowedBranchIds.includes(input.branchId) && !branchBypass) {
@@ -506,7 +525,13 @@ export function createDailyLedgerRouter(
       const scope = parseDataScope(req);
       const input = upsertRowBodySchema.parse(req.body);
       try {
-        assertLedgerDateAllowed(roleCode, userType, input.ledgerDate, getRequestPermissions(req));
+        assertLedgerDateAllowed(
+          roleCode,
+          userType,
+          input.ledgerDate,
+          getRequestPermissions(req),
+          input.tabletReceiptNo != null,
+        );
       } catch (dateError) {
         res.status(400).json({
           success: false,

@@ -70,6 +70,7 @@ fun LedgerEntryScreen(
     val quickCodes by viewModel.destinationQuickCodes.collectAsStateWithLifecycle()
     val saveState by viewModel.saveState.collectAsStateWithLifecycle()
     val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
+    val failedCount by viewModel.failedCount.collectAsStateWithLifecycle()
     val printError by viewModel.printError.collectAsStateWithLifecycle()
     val nextReceiptNo by viewModel.nextReceiptNo.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -155,29 +156,42 @@ fun LedgerEntryScreen(
             TopAppBar(
                 title = { Text("دفتر الشحن اليومي") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") }
+                    // The printer gear lives here, next to back: the crowded
+                    // actions row on a narrow phone pushed it off-screen.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") }
+                        IconButton(onClick = onOpenPrinterSettings) {
+                            Icon(Icons.Default.Settings, contentDescription = "إعدادات الطابعة")
+                        }
+                    }
                 },
                 actions = {
                     TextButton(onClick = { editingDisplayRate = true }) {
-                        Text(if (sypRate > 0) "1$=${"%,.0f".format(sypRate)}" else "سعر الصرف")
+                        Text(if (sypRate > 0) "1$=${"%,.0f".format(sypRate)}" else "الصرف", maxLines = 1)
                     }
                     TextButton(onClick = { showRecords = true }) {
                         Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("سجلات (${rows.size})")
+                        Text("${rows.size}", maxLines = 1)
+                    }
+                    if (failedCount > 0) {
+                        // Rejected rows: tapping retries them; the reason of each is in "سجلات".
+                        TextButton(onClick = { viewModel.syncNow(); showRecords = true }) {
+                            Icon(Icons.Default.ErrorOutline, contentDescription = "أسطر مرفوضة", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("$failedCount", maxLines = 1, color = MaterialTheme.colorScheme.error)
+                        }
                     }
                     if (pendingCount > 0) {
                         TextButton(onClick = { viewModel.syncNow() }) {
                             Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("$pendingCount بانتظار الإرسال")
+                            // Count only: the long label crowded the bar on narrow phones.
+                            Text("$pendingCount")
                         }
                     }
                     if (saveState is SaveRowState.Saving) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp).padding(end = 12.dp), strokeWidth = 2.dp)
-                    }
-                    IconButton(onClick = onOpenPrinterSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "إعدادات الطابعة")
                     }
                 },
             )

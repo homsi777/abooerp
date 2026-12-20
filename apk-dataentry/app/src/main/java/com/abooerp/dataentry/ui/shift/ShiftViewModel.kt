@@ -215,8 +215,13 @@ class ShiftViewModel(
         _sypRate.value = if (rate > 0) rate else 0.0
     }
 
+    // Rows still waiting to be sent (will retry by themselves).
     private val _pendingCount = MutableStateFlow(0)
     val pendingCount: StateFlow<Int> = _pendingCount.asStateFlow()
+
+    // Rows the server REJECTED — different from waiting: they need attention.
+    private val _failedCount = MutableStateFlow(0)
+    val failedCount: StateFlow<Int> = _failedCount.asStateFlow()
 
     private val _saveState = MutableStateFlow<SaveRowState>(SaveRowState.Idle)
     val saveState: StateFlow<SaveRowState> = _saveState.asStateFlow()
@@ -324,6 +329,14 @@ class ShiftViewModel(
 
     private suspend fun bootstrapQueue() {
         queue = queueStorage.loadAll()
+        // Rows refused only because of their date were rejected by an older server
+        // rule; give them one fresh attempt per launch.
+        if (queue.any { it.status == QueuedRowStatus.FAILED && isDateRejection(it.lastError) }) {
+            queue = queue.map {
+                if (it.status == QueuedRowStatus.FAILED && isDateRejection(it.lastError)) it.copy(status = QueuedRowStatus.PENDING, lastError = null) else it
+            }
+            persistQueue()
+        }
         publishRows()
         mergeServerRows()
         healFailedRows()
@@ -339,7 +352,12 @@ class ShiftViewModel(
         return try {
             val date = row.request.ledgerDate
             val response = apiService.getLedgerRows(branch, date, date, TABLET_INTAKE_LINE_LABEL)
-            if (response.success) response.data?.firstOrNull { it.receiptNo == receipt } else null
+            val hit = if (response.success) response.data?.firstOrNull { it.receiptNo == receipt } else null
+            hit ?: run {
+                // The row may have moved to another line/session on the office side.
+                val any = apiService.getLedgerRows(branch, date, date, null, 2000)
+                if (any.success) any.data?.firstOrNull { it.receiptNo == receipt } else null
+            }
         } catch (_: Exception) {
             null
         }
@@ -356,9 +374,28 @@ class ShiftViewModel(
     private suspend fun healFailedRows() {
         val failed = queue.filter { it.status == QueuedRowStatus.FAILED }
         for (row in failed) {
+            if (isAlreadyLoadedError(row.lastError)) { markDeliveredLoaded(row.localId); continue }
             val remote = findOnServer(row) ?: continue
             markSynced(row.localId, remote)
         }
+    }
+
+    /** The server answers 409 "تعذر تحديث السطر — ربما تم تحميله على بيان" when the
+     *  row EXISTS and the office has already loaded it onto a statement. Such a
+     *  row is delivered; it is hidden from the employee's list queries, which is
+     *  why it could never be found again and stayed "pending" forever. */
+    private fun isDateRejection(msg: String?): Boolean =
+        msg != null && (msg.contains("تاريخ مختلف عن اليوم") || msg.contains("تاريخ مستقبلي"))
+
+    private fun isAlreadyLoadedError(msg: String?): Boolean =
+        msg != null && msg.contains("ربما تم تحميله")
+
+    private suspend fun markDeliveredLoaded(localId: String) {
+        queue = queue.map {
+            if (it.localId == localId) it.copy(status = QueuedRowStatus.SYNCED, lastError = null) else it
+        }
+        publishRows()
+        persistQueue()
     }
 
     /** Adopts any row already confirmed on the server today that this
@@ -390,6 +427,7 @@ class ShiftViewModel(
         viewModelScope.launch {
             while (true) {
                 delay(AUTO_SYNC_INTERVAL_MS)
+                healFailedRows()
                 syncPending()
             }
         }
@@ -398,6 +436,9 @@ class ShiftViewModel(
     /** Manual "sync now" — same retry logic the background loop uses. */
     fun syncNow() {
         viewModelScope.launch { syncPending() }
+        // Failed rows were never touched by this button, so the badge could
+        // not go away however often it was pressed.
+        retryFailedRows()
     }
 
     private suspend fun syncPending() {
@@ -647,9 +688,17 @@ class ShiftViewModel(
             // and every save came back 401.
             if (isRetryable(e.code())) {
                 _saveState.value = SaveRowState.Idle
-            } else if (e.code() == 409 && findOnServer(row)?.also { markSynced(localId, it) } != null) {
-                // Duplicate receipt number because this very row is already on the server.
-                _saveState.value = SaveRowState.Idle
+            } else if (e.code() == 409) {
+                val body = e.response()?.errorBody()?.string()
+                if (isAlreadyLoadedError(body)) {
+                    markDeliveredLoaded(localId)
+                    _saveState.value = SaveRowState.Idle
+                } else if (findOnServer(row)?.also { markSynced(localId, it) } != null) {
+                    // Duplicate receipt number because this very row is already on the server.
+                    _saveState.value = SaveRowState.Idle
+                } else {
+                    markFailed(localId, "خطأ من الخادم (409): ${body ?: "بدون تفاصيل"}")
+                }
             } else {
                 val body = e.response()?.errorBody()?.string()
                 markFailed(localId, "خطأ من الخادم (${e.code()}): ${body ?: "بدون تفاصيل"}")
@@ -683,7 +732,8 @@ class ShiftViewModel(
 
     private fun publishRows() {
         _rows.value = queue.map { it.toLedgerRow() }.sortedBy { it.rowNo }
-        _pendingCount.value = queue.count { it.status != QueuedRowStatus.SYNCED }
+        _pendingCount.value = queue.count { it.status == QueuedRowStatus.PENDING }
+        _failedCount.value = queue.count { it.status == QueuedRowStatus.FAILED }
     }
 
     private suspend fun persistQueue() {
