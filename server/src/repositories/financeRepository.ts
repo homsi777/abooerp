@@ -1767,7 +1767,7 @@ export class FinanceRepository {
           base_amount_usd, created_by_user_id
         ) values(
           $1, $2, 'voucher_payment', 'payment', $3, $4, $5,
-          $6, $7, 'outflow', $8, $9, $10, $11,
+          $6, $7, 'debit', $8, $9, $10, $11,
           $12, $13
         )
         on conflict do nothing
