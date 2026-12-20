@@ -448,6 +448,37 @@ export function createAgentPortalRouter(
     }),
   );
 
+  // Ledger rows entered by this agent's branch users that are not yet posted as shipments
+  // ("صادر قيد الترحيل"): visible with their amounts before the accountant posts them.
+  router.get(
+    '/pending-outgoing',
+    requirePermissions(['agent_portal.view']),
+    asyncHandler(async (req, res) => {
+      const scope = parseDataScope(req);
+      if (!scope.branchId || !scope.companyId) {
+        res.json({ success: true, data: [] });
+        return;
+      }
+      const result = await pool.query(
+        `
+        select r.id, r.receipt_no, r.destination, r.sender_name, r.receiver_name, r.parcel_type, r.parcel_count,
+               r.collect_amount_usd, r.prepaid_amount_usd, r.hawala_amount_usd, r.fees_amount_usd,
+               r.transfer_service_fee_usd, to_char(s.ledger_date, 'YYYY-MM-DD') as ledger_date, r.created_at
+        from daily_ledger_rows r
+        join daily_ledger_sessions s on s.id = r.session_id
+        join users u on u.id = r.created_by
+        where r.posted_shipment_id is null and r.deleted_at is null
+          and s.company_id = $1::uuid and u.branch_id = $2::uuid
+          and s.ledger_date >= current_date - 60
+        order by s.ledger_date desc, r.created_at desc
+        limit 200
+        `,
+        [scope.companyId, scope.branchId],
+      );
+      res.json({ success: true, data: result.rows });
+    }),
+  );
+
   router.get(
     '/vouchers',
     requirePermissions(['agent_portal.view']),

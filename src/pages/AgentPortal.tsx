@@ -38,6 +38,21 @@ type ShipmentRow = {
   /** أجرة الشحن (الجزء المستحق كأجرة، بخلاف المبلغ الكلي الذي قد يشمل حوالة). */
   transfer_fee?: number | string | null;
   updated_at: string;
+  agent_id?: string | null;
+};
+
+type PendingOutgoingRow = {
+  id: string;
+  receipt_no: string | null;
+  destination: string | null;
+  sender_name: string | null;
+  receiver_name: string | null;
+  parcel_count: number | null;
+  collect_amount_usd: string;
+  prepaid_amount_usd: string;
+  hawala_amount_usd: string;
+  fees_amount_usd: string;
+  ledger_date: string;
 };
 
 function strip(iso: string) {
@@ -49,6 +64,7 @@ export default function AgentPortal() {
   const [profile, setProfile] = useState<ProfilePayload | null>(null);
   const [summary, setSummary] = useState<WorkspaceSummary | null>(null);
   const [shipments, setShipments] = useState<ShipmentRow[]>([]);
+  const [pendingOutgoing, setPendingOutgoing] = useState<PendingOutgoingRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -62,6 +78,9 @@ export default function AgentPortal() {
       if (hasPermission('agent_portal.view')) {
         tasks.push(httpClient.get<ProfilePayload>('/agent-portal/profile').then((p) => setProfile(p)));
         tasks.push(httpClient.get<WorkspaceSummary>('/agent-portal/workspace-summary').then((s) => setSummary(s)));
+        tasks.push(
+          httpClient.get<PendingOutgoingRow[]>('/agent-portal/pending-outgoing').then((r) => setPendingOutgoing(r)).catch(() => setPendingOutgoing([])),
+        );
       }
       await Promise.all(tasks);
     } catch (err) {
@@ -92,6 +111,12 @@ export default function AgentPortal() {
     const todayShipments = shipments.filter((s) => strip(s.created_at) === todayIso);
     return { upcoming, pendingDelivery, todayShipments };
   }, [shipments, todayIso]);
+
+  // Shipments registered on another agent = they left this agent's centre (outgoing).
+  const outgoing = useMemo(
+    () => (profile ? shipments.filter((s) => s.agent_id && s.agent_id !== profile.agent.id) : []),
+    [shipments, profile],
+  );
 
   const kpi = summary?.counts ?? {};
 
@@ -214,6 +239,12 @@ export default function AgentPortal() {
         <Panel title="شحنات قادمة للوكيل" empty={buckets.upcoming.length === 0}>
           <MiniTable rows={buckets.upcoming.slice(0, 8)} />
         </Panel>
+        <Panel title="صادر من مركزك (مُرحَّل)" empty={outgoing.length === 0}>
+          <MiniTable rows={[...outgoing].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 15)} />
+        </Panel>
+        <Panel title="صادر قيد الترحيل (لم يُرحَّل بعد)" empty={pendingOutgoing.length === 0}>
+          <PendingTable rows={pendingOutgoing.slice(0, 15)} />
+        </Panel>
         <Panel title="شحنات أدخلها اليوم" empty={buckets.todayShipments.length === 0}>
           <MiniTable rows={buckets.todayShipments.slice(0, 8)} />
         </Panel>
@@ -263,6 +294,41 @@ function Panel({
         )}
       </div>
     </div>
+  );
+}
+
+function PendingTable({ rows }: { rows: PendingOutgoingRow[] }) {
+  return (
+    <table className="data-grid text-sm">
+      <thead>
+        <tr>
+          <th>رقم الإيصال</th>
+          <th>التاريخ</th>
+          <th>المرسل</th>
+          <th>المستلم</th>
+          <th>الوجهة</th>
+          <th>العدد</th>
+          <th>أجرة الشحن</th>
+          <th>مدفوع مقدماً</th>
+          <th>حوالة</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.id}>
+            <td className="font-mono">{r.receipt_no ?? '—'}</td>
+            <td>{r.ledger_date}</td>
+            <td>{r.sender_name ?? '—'}</td>
+            <td>{r.receiver_name ?? '—'}</td>
+            <td>{r.destination ?? '—'}</td>
+            <td>{r.parcel_count ?? '—'}</td>
+            <td>{Number(r.collect_amount_usd || 0).toLocaleString()} USD</td>
+            <td>{Number(r.prepaid_amount_usd || 0).toLocaleString()} USD</td>
+            <td>{Number(r.hawala_amount_usd || 0).toLocaleString()} USD</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

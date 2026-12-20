@@ -87,7 +87,18 @@ export class ShipmentRepository {
             })()
           : 'false';
 
-      conditions.push(`(${prefix}agent_id = ${agentParam} or ${prefix}created_by = ${userParam} or ${destClause})`);
+      // Outgoing from this agent's centre: shipments posted from ledger rows that were entered by
+      // users of the agent's own branch (the shipment is registered on the destination agent and
+      // created_by is the posting accountant, so neither clause above can match them).
+      let outgoingClause = '';
+      if (scope.branchId) {
+        values.push(scope.branchId);
+        outgoingClause =
+          ` or exists (select 1 from daily_ledger_rows lr join users lu on lu.id = lr.created_by` +
+          ` where lr.posted_shipment_id = ${prefix}id and lr.deleted_at is null and lu.branch_id = $${values.length}::uuid)`;
+      }
+
+      conditions.push(`(${prefix}agent_id = ${agentParam} or ${prefix}created_by = ${userParam} or ${destClause}${outgoingClause})`);
       return;
     }
     if (scope?.agentId) {
