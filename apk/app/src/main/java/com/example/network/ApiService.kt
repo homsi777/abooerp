@@ -24,7 +24,10 @@ interface ApiService {
     suspend fun getWorkspaceSummary(): ApiResponse<WorkspaceSummary>
 
     @GET("agent-portal/shipments")
-    suspend fun getShipments(@Query("date") date: String? = null): ApiResponse<List<Shipment>>
+    suspend fun getShipments(
+        @Query("date") date: String? = null,
+        @Query("search") search: String? = null,
+    ): ApiResponse<List<Shipment>>
 
     @POST("agent-portal/shipments")
     suspend fun createShipment(@Body request: CreateShipmentRequest): ApiResponse<Shipment>

@@ -39,7 +39,14 @@ const transfersQuerySchema = z.object({
 
 const shipmentsQuerySchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  search: z.string().trim().max(100).optional(),
 });
+
+/** 1 كانون الثاني من السنة الحالية بتوقيت دمشق (بداية نطاق البحث). */
+function startOfYearDamascus(): string {
+  const year = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Damascus', year: 'numeric' }).format(new Date());
+  return `${year}-01-01`;
+}
 
 const createTransferSchema = z.object({
   senderName: z.string().min(1).max(255),
@@ -432,7 +439,11 @@ export function createAgentPortalRouter(
     asyncHandler(async (req, res) => {
       const scope = parseDataScope(req);
       const query = shipmentsQuerySchema.parse(req.query);
-      const items = await service.list(scope, query.date ? { date: query.date } : undefined);
+      // With a search term the single-day filter is dropped: search this agent's whole
+      // data (same agent scope as the day list) from 1 Jan of the current year.
+      const items = query.search
+        ? await service.list(scope, { search: query.search, dateFrom: startOfYearDamascus(), limit: 300 })
+        : await service.list(scope, query.date ? { date: query.date } : undefined);
       res.json({ success: true, data: items });
     }),
   );

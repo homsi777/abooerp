@@ -110,7 +110,7 @@ export class ShipmentRepository {
     }
   }
 
-  async list(scope?: DataScope, filters?: { date?: string }) {
+  async list(scope?: DataScope, filters?: { date?: string; dateFrom?: string; search?: string; limit?: number }) {
     const conditions: string[] = ['s.deleted_at is null'];
     const values: unknown[] = [];
     this.applyScope(conditions, values, scope, 's');
@@ -118,6 +118,20 @@ export class ShipmentRepository {
       values.push(filters.date);
       conditions.push(`coalesce(s.effective_date, s.created_at::date) = $${values.length}::date`);
     }
+    if (filters?.dateFrom) {
+      values.push(filters.dateFrom);
+      conditions.push(`coalesce(s.effective_date, s.created_at::date) >= $${values.length}::date`);
+    }
+    const search = filters?.search?.trim();
+    if (search) {
+      values.push(`%${search.replace(/[\\%_]/g, '\\$&')}%`);
+      const p = `$${values.length}`;
+      conditions.push(
+        `(s.shipment_no ilike ${p} or sender.full_name ilike ${p} or receiver.full_name ilike ${p}` +
+          ` or sender.phone ilike ${p} or receiver.phone ilike ${p})`,
+      );
+    }
+    const limitSql = filters?.limit ? `limit ${Math.min(Math.max(Math.trunc(filters.limit), 1), 500)}` : '';
 
     const result = await pool.query(
       `
@@ -145,6 +159,7 @@ export class ShipmentRepository {
       ) latest_driver_load on true
       where ${conditions.join(' and ')}
       order by coalesce(s.effective_date, s.created_at::date) desc, s.created_at desc
+      ${limitSql}
       `,
       values,
     );

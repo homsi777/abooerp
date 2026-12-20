@@ -119,8 +119,19 @@ fun AppNavigation() {
         composable<ShipmentDetailsRoute> { backStackEntry ->
             val route: ShipmentDetailsRoute = backStackEntry.toRoute()
             val state by shipmentsViewModel.uiState.collectAsState()
-            
-            when (val shipmentState = state) {
+            val searchState by shipmentsViewModel.search.collectAsState()
+            // A shipment opened from the search results is not in the day list.
+            val fromSearch = (searchState as? ShipmentsViewModel.SearchState.Results)
+                ?.shipments?.find { it.id == route.id }
+            val inDayList = (state as? ShipmentsState.Success)?.shipments?.any { it.id == route.id } == true
+
+            if (fromSearch != null && !inDayList) {
+                ShipmentDetailsScreen(
+                    shipment = fromSearch,
+                    viewModel = shipmentsViewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            } else when (val shipmentState = state) {
                 is ShipmentsState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }

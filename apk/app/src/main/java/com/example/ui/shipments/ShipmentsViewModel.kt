@@ -50,6 +50,7 @@ class ShipmentsViewModel(private val apiService: ApiService) : ViewModel() {
     fun selectYesterday() = setSelectedDate(LocalDate.now(damascusZone).minusDays(1).toString())
 
     fun loadShipments() {
+        if (lastSearchQuery.length >= 2) searchAll(lastSearchQuery, immediate = true)
         viewModelScope.launch {
             _uiState.value = ShipmentsState.Loading
             val date = _selectedDate.value
@@ -76,6 +77,53 @@ class ShipmentsViewModel(private val apiService: ApiService) : ViewModel() {
                 } else {
                     _uiState.value = ShipmentsState.Error("استجابة غير متوقعة من الخادم")
                 }
+            }
+        }
+    }
+
+    sealed class SearchState {
+        object Idle : SearchState()
+        object Loading : SearchState()
+        data class Results(val query: String, val shipments: List<Shipment>) : SearchState()
+        data class Error(val message: String) : SearchState()
+    }
+
+    private val _search = MutableStateFlow<SearchState>(SearchState.Idle)
+    val search: StateFlow<SearchState> = _search.asStateFlow()
+    private var searchJob: kotlinx.coroutines.Job? = null
+    private var lastSearchQuery: String = ""
+
+    /** الشحنة من قائمة اليوم أو من نتائج البحث (لفتح التفاصيل). */
+    fun findShipment(id: String): Shipment? {
+        (_uiState.value as? ShipmentsState.Success)?.shipments?.find { it.id == id }?.let { return it }
+        return (_search.value as? SearchState.Results)?.shipments?.find { it.id == id }
+    }
+
+    /** بحث في كل شحنات هذا الوكيل منذ بداية السنة (الخادم يطبّق نطاق الوكيل). */
+    fun searchAll(query: String, immediate: Boolean = false) {
+        searchJob?.cancel()
+        val q = query.trim()
+        lastSearchQuery = q
+        if (q.length < 2) {
+            _search.value = SearchState.Idle
+            return
+        }
+        searchJob = viewModelScope.launch {
+            if (!immediate) kotlinx.coroutines.delay(400) // debounce typing
+            _search.value = SearchState.Loading
+            try {
+                val res = apiService.getShipments(search = q)
+                _search.value = if (res.success && res.data != null) {
+                    SearchState.Results(q, res.data)
+                } else {
+                    SearchState.Error(res.error ?: "تعذر البحث")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                _search.value = SearchState.Error("تعذر الاتصال بالخادم")
+            } catch (e: Exception) {
+                _search.value = SearchState.Error("تعذر البحث")
             }
         }
     }

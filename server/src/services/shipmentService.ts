@@ -26,7 +26,7 @@ export class ShipmentService {
     private agentRepository?: AgentRepository,
   ) {}
 
-  list(scope?: DataScope, filters?: { date?: string }) {
+  list(scope?: DataScope, filters?: { date?: string; dateFrom?: string; search?: string; limit?: number }) {
     return this.repository.list(scope, filters);
   }
 

@@ -80,16 +80,16 @@ fun ShipmentsListScreen(viewModel: ShipmentsViewModel, onBack: () -> Unit, onShi
                 }
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = { searchQuery = it; viewModel.searchAll(it) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 8.dp),
-                    placeholder = { Text("بحث برقم الإيصال أو اسم المرسل أو المستلم") },
+                    placeholder = { Text("بحث في كل شحناتك منذ بداية السنة (إيصال، مرسل، مستلم، هاتف)") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
+                            IconButton(onClick = { searchQuery = ""; viewModel.searchAll("") }) {
                                 Icon(Icons.Default.Clear, contentDescription = "مسح البحث")
                             }
                         }
@@ -105,7 +105,41 @@ fun ShipmentsListScreen(viewModel: ShipmentsViewModel, onBack: () -> Unit, onShi
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             Box(Modifier.fillMaxSize()) {
-                when (val current = state) {
+                val searching = searchQuery.trim().length >= 2
+                val searchState by viewModel.search.collectAsStateWithLifecycle()
+                if (searching) {
+                    when (val s = searchState) {
+                        is ShipmentsViewModel.SearchState.Error -> Column(
+                            Modifier.align(Alignment.Center).padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(s.message, color = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.height(12.dp))
+                            Button(onClick = { viewModel.searchAll(searchQuery) }) { Text("إعادة المحاولة") }
+                        }
+                        is ShipmentsViewModel.SearchState.Results -> {
+                            if (s.shipments.isEmpty()) {
+                                Text(
+                                    "لا توجد نتائج لـ \"${s.query}\" منذ بداية السنة",
+                                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                                )
+                            } else {
+                                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    item {
+                                        Text(
+                                            "نتائج البحث منذ بداية السنة: ${s.shipments.size}" + if (s.shipments.size >= 300) " (أول 300)" else "",
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                    items(s.shipments, key = { it.id }) { shipment ->
+                                        ShipmentCard(shipment) { onShipmentClick(shipment) }
+                                    }
+                                }
+                            }
+                        }
+                        else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    }
+                } else when (val current = state) {
                     ShipmentsState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     is ShipmentsState.Error -> Column(
                         Modifier.align(Alignment.Center).padding(24.dp),
