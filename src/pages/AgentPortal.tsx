@@ -35,6 +35,8 @@ type ShipmentRow = {
   status: string;
   original_amount: number;
   original_currency: string;
+  /** أجرة الشحن (الجزء المستحق كأجرة، بخلاف المبلغ الكلي الذي قد يشمل حوالة). */
+  transfer_fee?: number | string | null;
   updated_at: string;
 };
 
@@ -275,6 +277,7 @@ function MiniTable({ rows }: { rows: ShipmentRow[] }) {
           <th>المستلم</th>
           <th>الوجهة</th>
           <th>الحالة</th>
+          <th>أجرة الشحن</th>
           <th>المبلغ</th>
           <th>آخر تحديث</th>
         </tr>
@@ -288,6 +291,9 @@ function MiniTable({ rows }: { rows: ShipmentRow[] }) {
             <td>{row.receiver_name ?? '—'}</td>
             <td>{row.destination_city ?? '—'}</td>
             <td>{shipmentStatusLabelAr(normalizeShipmentStatus(row.status))}</td>
+            <td>
+              {Number(row.transfer_fee || 0).toLocaleString()} {row.original_currency}
+            </td>
             <td>
               {Number(row.original_amount || 0).toLocaleString()} {row.original_currency}
             </td>
