@@ -202,7 +202,7 @@ export default function AccountLedger() {
             </table>
           </div>
           <p style={{ fontSize: 12, color: '#6b7280', marginTop: 10 }}>
-            الرصيد على طبيعة الحساب ({data.account.normal_balance === 'debit' ? 'مدين' : 'دائن'}). المصدر: قيود اليومية.
+            الرصيد على طبيعة الحساب ({data.account.normal_balance === 'debit' ? 'مدين' : 'دائن'}). المصدر: قيود اليومية (تشمل الترحيل التلقائي للحركات التشغيلية ابتداءً من تاريخ تفعيله).
           </p>
         </>
       )}
