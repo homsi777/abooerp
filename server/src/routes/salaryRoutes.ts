@@ -420,6 +420,9 @@ export function createSalaryRouter(
       const body = advanceUpdateSchema.parse(req.body);
       const existing = await repository.getAdvanceById(String(req.params.id), companyId);
       if (!existing) throw new HttpError(404, 'Advance not found.');
+      if (body.repaidAmount !== undefined && existing.payout_voucher_id && Number(body.repaidAmount) !== Number(existing.repaid_amount)) {
+        throw new HttpError(409, 'سلفة مصروفة من صندوق: سجّلي السداد النقدي من زر «سداد» أو بالخصم من الراتب، لا بتعديل المسدَّد يدوياً.');
+      }
       if ((body.amount !== undefined || body.currency !== undefined) && existing.payout_voucher_id) {
         throw new HttpError(409, 'هذه السلفة صُرفت من صندوق: لا يُعدَّل مبلغها أو عملتها. ألغي السلفة وأنشئي سلفة جديدة بالمبلغ الصحيح.');
       }
@@ -453,6 +456,26 @@ export function createSalaryRouter(
       if (!data) throw new HttpError(404, 'Advance not found.');
       await syncAdvanceOutstandingToPendingSalary(repository, exchangeRateRepository, companyId, existing, data);
       auditService.logAsync({ req, action: 'ADVANCE_UPDATED', entityType: 'employee_advance', entityId: data.id, metadata: { status: data.status, repaidAmount: data.repaid_amount } });
+      res.json({ success: true, data });
+    }),
+  );
+
+  // Cash repayment by the employee into a cashbox (receipt voucher + GL, see migration 143).
+  router.post(
+    '/employee-advances/:id/repay',
+    requirePermissions(['hr.advances.write']),
+    asyncHandler(async (req, res) => {
+      const companyId = requireCompanyId(req);
+      const body = z.object({ amount: z.number().positive(), cashboxId: z.string().uuid() }).parse(req.body);
+      const existing = await repository.getAdvanceById(String(req.params.id), companyId);
+      if (!existing) throw new HttpError(404, 'Advance not found.');
+      const data = await repository.repayAdvanceInCash(
+        String(req.params.id), companyId,
+        { amount: body.amount, cashboxId: body.cashboxId, userId: userId(req) },
+        financeRepository,
+      );
+      await syncAdvanceOutstandingToPendingSalary(repository, exchangeRateRepository, companyId, existing, data);
+      auditService.logAsync({ req, action: 'ADVANCE_REPAID_CASH', entityType: 'employee_advance', entityId: data.id, metadata: { amount: body.amount, cashboxId: body.cashboxId } });
       res.json({ success: true, data });
     }),
   );

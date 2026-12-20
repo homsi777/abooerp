@@ -1420,6 +1420,39 @@ function EditAdvanceModal({ advance, onClose, onSaved }: { advance: Advance; onC
     }
   };
 
+  // سداد نقدي من الموظف إلى صندوق (للسلف المصروفة من صندوق فقط).
+  const canRepayCash = !!advance.payout_voucher_id && advance.status !== 'repaid' && advance.status !== 'cancelled';
+  const remainingAmt = Math.max(0, Number(advance.amount) - Number(advance.repaid_amount));
+  const [repayAmount, setRepayAmount] = useState(String(remainingAmt || ''));
+  const [repayCashboxId, setRepayCashboxId] = useState('');
+  const [repayBoxes, setRepayBoxes] = useState<BackendCashboxRecord[]>([]);
+  const [repaying, setRepaying] = useState(false);
+  useEffect(() => {
+    if (!canRepayCash) return;
+    void phase3FinanceGateway.cashbox.listMaster().then((boxes) => {
+      const ok = boxes.filter((c) => c.is_active && c.currency_code?.trim().toUpperCase() === advance.currency.trim().toUpperCase());
+      setRepayBoxes(ok);
+      const main = ok.find((c) => c.name?.trim() === MAIN_CASHBOX_NAME);
+      if (main) setRepayCashboxId(main.id);
+    }).catch(() => undefined);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const repayCash = async () => {
+    const amt = Number(repayAmount);
+    if (!repayCashboxId) { showToast('اختاري الصندوق الذي استلم المبلغ', 'error'); return; }
+    if (Number.isNaN(amt) || amt <= 0 || amt > remainingAmt + 0.0001) { showToast(`المبلغ يجب أن يكون بين 0 و${remainingAmt}`, 'error'); return; }
+    setRepaying(true);
+    try {
+      await httpClient.post(`/employee-advances/${advance.id}/repay`, { amount: amt, cashboxId: repayCashboxId });
+      showToast('تم تسجيل السداد النقدي', 'success');
+      onSaved();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'تعذر تسجيل السداد', 'error');
+    } finally {
+      setRepaying(false);
+    }
+  };
+
   const remove = async () => {
     const warning = hasRepayments
       ? `تم خصم ${fmt(advance.repaid_amount)} ${advance.currency} من هذه السلفة سابقاً من راتب الموظف. حذفها سيُزيل السلفة نهائياً من سجلات الموظف — هل أنتِ متأكدة؟`
@@ -1464,6 +1497,21 @@ function EditAdvanceModal({ advance, onClose, onSaved }: { advance: Advance; onC
           <label className="form-label">موعد السداد المتوقع (اختياري)</label>
           <input type="date" className="form-input w-full" value={expectedRepay} onChange={(e) => setExpectedRepay(e.target.value)} />
         </div>
+        {canRepayCash && (
+          <div style={{ border: '1px solid #bbf7d0', background: '#f0fdf4', borderRadius: '8px', padding: '10px 12px' }}>
+            <div className="form-label" style={{ fontWeight: 600 }}>سداد نقدي من الموظف (المتبقي {fmt(String(remainingAmt))} {advance.currency})</div>
+            <div className="grid grid-cols-2 gap-3">
+              <input type="number" min="0.01" step="0.01" className="form-input w-full" value={repayAmount} onChange={(e) => setRepayAmount(e.target.value)} />
+              <select className="form-input w-full" value={repayCashboxId} onChange={(e) => setRepayCashboxId(e.target.value)}>
+                <option value="">— الصندوق —</option>
+                {repayBoxes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <button type="button" className="toolbar-btn primary mt-2" onClick={() => void repayCash()} disabled={repaying || !repayCashboxId}>
+              {repaying ? 'جارٍ التسجيل...' : 'تسجيل السداد'}
+            </button>
+          </div>
+        )}
         <div className="form-group">
           <label className="form-label">ملاحظات</label>
           <textarea className="form-input w-full" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />

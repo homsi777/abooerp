@@ -535,6 +535,77 @@ export class SalaryRepository {
     }
   }
 
+  /**
+   * The employee gives cash back against an advance that was paid out of a cashbox. Creates a
+   * confirmed receipt voucher (cashbox +amount; GL: Dr cash / Cr employee advances) and bumps
+   * repaid_amount/status atomically. Legacy advances (no payout) are refused: they were never
+   * booked, so a cash repayment would leave a false credit balance.
+   */
+  async repayAdvanceInCash(
+    advanceId: string,
+    companyId: string,
+    input: { amount: number; cashboxId: string; userId?: string },
+    financeRepository: FinanceRepository,
+  ): Promise<EmployeeAdvance> {
+    const client = await pool.connect();
+    try {
+      await client.query('begin');
+      const adv = (await client.query(
+        `select a.*, e.name as employee_name, e.code as employee_code from employee_advances a
+         join employees e on e.id = a.employee_id
+         where a.id = $1::uuid and a.company_id = $2::uuid and a.deleted_at is null for update of a`,
+        [advanceId, companyId],
+      )).rows[0];
+      if (!adv) throw new HttpError(404, 'السلفة غير موجودة.');
+      if (!adv.payout_voucher_id) {
+        throw new HttpError(409, 'هذه سلفة قديمة غير مرتبطة بصندوق: سدّدي بالخصم من الراتب أو بقيد يدوي.');
+      }
+      if (adv.status === 'cancelled' || adv.status === 'repaid') throw new HttpError(409, 'السلفة مسدّدة أو ملغاة.');
+      const remaining = Number((Number(adv.amount) - Number(adv.repaid_amount)).toFixed(2));
+      if (!(input.amount > 0) || input.amount > remaining + 0.0001) {
+        throw new HttpError(400, `مبلغ السداد يجب أن يكون بين 0 و${remaining}.`);
+      }
+      const cb = (await client.query(
+        `select * from cashboxes where id = $1::uuid and company_id = $2::uuid for update`,
+        [input.cashboxId, companyId],
+      )).rows[0];
+      if (!cb || cb.is_active === false) throw new HttpError(400, 'الصندوق غير موجود أو غير نشط.');
+      if (String(cb.currency_code).toUpperCase() !== String(adv.currency).toUpperCase()) {
+        throw new HttpError(400, 'عملة الصندوق لا تطابق عملة السلفة.');
+      }
+      const rate = Number(adv.exchange_rate_to_usd);
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      await financeRepository.createReceiptVoucherWithClient(client, {
+        voucherNo: `ADVR-${stamp}-${String(adv.employee_code || 'EMP').replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}-${String(Date.now()).slice(-6)}`,
+        relatedEntityType: 'employee_advance_repayment',
+        relatedEntityId: adv.id,
+        status: 'confirmed',
+        notes: `سداد سلفة موظف: ${adv.employee_name}`,
+        originalAmount: input.amount,
+        originalCurrency: adv.currency,
+        exchangeRateToUsd: rate,
+        baseAmountUsd: Number((input.amount * rate).toFixed(2)),
+        createdByUserId: input.userId,
+        companyId,
+        branchId: adv.branch_id ?? undefined,
+        cashboxId: input.cashboxId,
+      });
+      const nextRepaid = Number((Number(adv.repaid_amount) + input.amount).toFixed(2));
+      const nextStatus = nextRepaid + 0.0001 >= Number(adv.amount) ? 'repaid' : 'partially_repaid';
+      const updated = (await client.query<EmployeeAdvance>(
+        `update employee_advances set repaid_amount = $2, status = $3, updated_at = now() where id = $1 returning *`,
+        [advanceId, nextRepaid, nextStatus],
+      )).rows[0];
+      await client.query('commit');
+      return updated;
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async updateAdvance(
     id: string,
     companyId: string,
