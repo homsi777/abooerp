@@ -58,6 +58,7 @@ interface Advance {
   employee_id: string;
   amount: string;
   repaid_amount: string;
+  payout_voucher_id?: string | null;
   currency: string;
   outstanding_usd_equivalent?: string;
   advance_date: string;
@@ -697,6 +698,7 @@ export default function FinanceSalaries() {
       {advanceEmployee && (
         <AdvanceQuickModal
           employee={advanceEmployee}
+          cashboxes={cashboxes}
           onClose={() => setAdvanceEmployee(null)}
           onSaved={() => { setAdvanceEmployee(null); void load(); }}
         />
@@ -1282,10 +1284,19 @@ function WeeklySalaryPayModal({
 
 // ─── "سلفة جديدة" quick modal ────────────────────────────────────────────────
 
-function AdvanceQuickModal({ employee, onClose, onSaved }: { employee: Employee; onClose: () => void; onSaved: () => void }) {
+function AdvanceQuickModal({ employee, cashboxes, onClose, onSaved }: { employee: Employee; cashboxes: BackendCashboxRecord[]; onClose: () => void; onSaved: () => void }) {
   const { showToast } = useToast();
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState(employee.currency);
+  const [cashboxId, setCashboxId] = useState('');
+  // السلفة تُصرف من صندوق بنفس عملتها فقط.
+  const advanceCashboxes = cashboxes.filter((c) => c.is_active && c.currency_code?.trim().toUpperCase() === currency.trim().toUpperCase());
+  useEffect(() => {
+    if (cashboxId && advanceCashboxes.some((c) => c.id === cashboxId)) return;
+    const main = advanceCashboxes.find((c) => c.name?.trim() === MAIN_CASHBOX_NAME);
+    setCashboxId(main ? main.id : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currency, cashboxes]);
   const [advanceDate, setAdvanceDate] = useState(today());
   const [expectedRepay, setExpectedRepay] = useState('');
   const [notes, setNotes] = useState('');
@@ -1297,12 +1308,17 @@ function AdvanceQuickModal({ employee, onClose, onSaved }: { employee: Employee;
       showToast('أدخلي مبلغاً صحيحاً أكبر من صفر', 'error');
       return;
     }
+    if (!cashboxId) {
+      showToast('اختاري الصندوق الذي تُصرف منه السلفة', 'error');
+      return;
+    }
     setSaving(true);
     try {
       await httpClient.post('/employee-advances', {
         employeeId: employee.id,
         amount: amt,
         currency,
+        cashboxId,
         advanceDate,
         expectedRepay: expectedRepay || undefined,
         notes: notes || undefined,
@@ -1331,6 +1347,14 @@ function AdvanceQuickModal({ employee, onClose, onSaved }: { employee: Employee;
             </select>
           </div>
         </div>
+        <div className="form-group">
+          <label className="form-label">الصندوق (يُخصم منه مبلغ السلفة فوراً)</label>
+          <select className="form-input w-full" value={cashboxId} onChange={(e) => setCashboxId(e.target.value)}>
+            <option value="">— اختاري الصندوق —</option>
+            {advanceCashboxes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          {advanceCashboxes.length === 0 && <p className="text-xs text-red-600 mt-1">لا يوجد صندوق نشط بعملة {currency}.</p>}
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="form-group">
             <label className="form-label">تاريخ السلفة</label>
@@ -1347,7 +1371,7 @@ function AdvanceQuickModal({ employee, onClose, onSaved }: { employee: Employee;
         </div>
         <div className="flex gap-2 justify-end pt-2">
           <button type="button" className="toolbar-btn" onClick={onClose}>إلغاء</button>
-          <button type="button" className="toolbar-btn primary" onClick={() => void save()} disabled={saving}>
+          <button type="button" className="toolbar-btn primary" onClick={() => void save()} disabled={saving || !cashboxId}>
             {saving ? 'جارٍ الحفظ...' : 'حفظ السلفة'}
           </button>
         </div>
@@ -1363,7 +1387,7 @@ function AdvanceQuickModal({ employee, onClose, onSaved }: { employee: Employee;
 
 function EditAdvanceModal({ advance, onClose, onSaved }: { advance: Advance; onClose: () => void; onSaved: () => void }) {
   const { showToast } = useToast();
-  const canEditAmount = advance.status === 'pending' && Number(advance.repaid_amount) === 0;
+  const canEditAmount = advance.status === 'pending' && Number(advance.repaid_amount) === 0 && !advance.payout_voucher_id;
   const hasRepayments = Number(advance.repaid_amount) > 0;
   const [amount, setAmount] = useState(advance.amount);
   const [currency, setCurrency] = useState(advance.currency);

@@ -63,6 +63,8 @@ const advanceCreateSchema = z.object({
   expectedRepay: z.string().optional(),
   notes: z.string().optional(),
   branchId: z.string().uuid().optional(),
+  // The cashbox the advance is paid from (the cash leaves it immediately).
+  cashboxId: z.string().uuid('اختاري الصندوق الذي تُصرف منه السلفة.'),
 });
 
 const advanceUpdateSchema = z.object({
@@ -391,7 +393,8 @@ export function createSalaryRouter(
       const cur = (body.currency ?? 'USD').trim().toUpperCase();
       const advDate = (body.advanceDate ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
       const exchangeRateToUsd = await resolveExchangeRateToUsd(exchangeRateRepository, companyId, cur, advDate);
-      const data = await repository.createAdvance({
+      const data = await repository.createAdvanceWithPayout({
+        cashboxId: body.cashboxId,
         companyId,
         branchId: body.branchId ?? null,
         employeeId: body.employeeId,
@@ -402,7 +405,7 @@ export function createSalaryRouter(
         notes: body.notes,
         createdBy: userId(req),
         exchangeRateToUsd,
-      });
+      }, financeRepository);
       await syncAdvanceOutstandingToPendingSalary(repository, exchangeRateRepository, companyId, null, data);
       auditService.logAsync({ req, action: 'ADVANCE_CREATED', entityType: 'employee_advance', entityId: data.id, metadata: { employeeId: data.employee_id, amount: data.amount } });
       res.status(201).json({ success: true, data });
@@ -417,6 +420,9 @@ export function createSalaryRouter(
       const body = advanceUpdateSchema.parse(req.body);
       const existing = await repository.getAdvanceById(String(req.params.id), companyId);
       if (!existing) throw new HttpError(404, 'Advance not found.');
+      if ((body.amount !== undefined || body.currency !== undefined) && existing.payout_voucher_id) {
+        throw new HttpError(409, 'هذه السلفة صُرفت من صندوق: لا يُعدَّل مبلغها أو عملتها. ألغي السلفة وأنشئي سلفة جديدة بالمبلغ الصحيح.');
+      }
       if (body.amount !== undefined || body.currency !== undefined) {
         if (existing.status !== 'pending' || parseFloat(existing.repaid_amount) > 0) {
           throw new HttpError(400, 'تعديل المبلغ أو العملة متاح فقط للسلفة المعلقة دون أي سداد.');
@@ -431,6 +437,9 @@ export function createSalaryRouter(
         const newCur = (body.currency ?? existing.currency).trim().toUpperCase();
         const dateStr = String(existing.advance_date).slice(0, 10);
         exchangeRateToUsd = await resolveExchangeRateToUsd(exchangeRateRepository, companyId, newCur, dateStr);
+      }
+      if (body.status === 'cancelled' && existing.status !== 'cancelled') {
+        await repository.cancelAdvancePayout(String(req.params.id), companyId, financeRepository);
       }
       const data = await repository.updateAdvance(String(req.params.id), companyId, {
         repaidAmount: body.repaidAmount,
@@ -455,6 +464,8 @@ export function createSalaryRouter(
       const companyId = requireCompanyId(req);
       const existing = await repository.getAdvanceById(String(req.params.id), companyId);
       if (!existing) throw new HttpError(404, 'Advance not found.');
+      // Give the cash back to the cashbox (and reverse the GL entry) before hiding the advance.
+      await repository.cancelAdvancePayout(String(req.params.id), companyId, financeRepository);
       const removed = await repository.deleteAdvance(String(req.params.id), companyId);
       if (!removed) throw new HttpError(404, 'Advance not found.');
       const oldOutUsd = advanceOutstandingForPayroll(existing);

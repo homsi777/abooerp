@@ -22,7 +22,8 @@
 --   transfer_principal_paid          Dr trust_hawala  / Cr party-control      (agent paid a transfer out)
 --   voucher_receipt                  Dr cash          / Cr party-control
 --   payment_voucher expense          Dr expense_default / Cr cash
---   payment_voucher salary_record    Dr salary_expense  / Cr cash
+--   payment_voucher employee_advance Dr employee_advances [employee] / Cr cash
+--   salary_record paid               Dr salary_expense (net+recovered) / Cr cash (net) / Cr employee_advances (recovered) [employee]
 -- Not posted (logged in gl_posting_failures as "unsupported"): voucher_payment
 -- movements, loading_dues, general_collection, transfer_payout vouchers (covered
 -- by transfer_principal_paid), manual_party vouchers.
@@ -72,6 +73,7 @@ from companies c
 cross join (values
   ('2310', 'أمانات تحصيل المرسلين', 'liability', 'credit', '2000'),
   ('2410', 'أمانات الحوالات',        'liability', 'credit', '2000'),
+  ('1350', 'سلف الموظفين',  'asset',     'debit',  '1000'),
   ('5400', 'رواتب وأجور',           'expense',   'debit',  '5000')
 ) as v(code, name, atype, nb, parent_code)
 where c.is_active
@@ -91,6 +93,7 @@ cross join (values
   ('trust_collection', '2310'),
   ('trust_hawala', '2410'),
   ('salary_expense', '5400'),
+  ('employee_advances', '1350'),
   ('control_customer', '1410'),
   ('control_agent', '1420'),
   ('control_sender_receiver', '1430')
@@ -175,6 +178,65 @@ begin
     values (v_entry, 1, p_cr_account, p_amount, 0, p_amount, p_cr_party_type, p_cr_party_id),
            (v_entry, 2, p_dr_account, 0, p_amount, p_amount, p_dr_party_type, p_dr_party_id);
     update journal_entries set status = 'reversed' where id = v_orig;
+  end if;
+  return v_entry;
+end;
+$$;
+
+-- 4b. Multi-line variant (salaries): p_lines = [{account, debit, credit, party_type?, party_id?}, ...].
+--     A reversal copies the original entry's lines with debit/credit swapped.
+create or replace function gl_emit_multi(
+  p_company uuid, p_branch uuid, p_date date, p_desc text,
+  p_ref_type text, p_ref_id uuid, p_reverse boolean, p_lines jsonb
+) returns uuid
+language plpgsql as $$
+declare
+  v_orig uuid;
+  v_entry uuid;
+  v_no text;
+  l jsonb;
+  n int := 0;
+begin
+  if p_reverse then
+    select id into v_orig from journal_entries
+     where source_type = 'auto_system' and source_reference_type = p_ref_type
+       and source_reference_id = p_ref_id and reversal_of_entry_id is null;
+    if v_orig is null then return null; end if;
+    if exists (select 1 from journal_entries
+                where source_type = 'auto_system' and source_reference_type = p_ref_type
+                  and source_reference_id = p_ref_id and reversal_of_entry_id is not null) then
+      return null;
+    end if;
+  elsif exists (select 1 from journal_entries
+                 where source_type = 'auto_system' and source_reference_type = p_ref_type
+                   and source_reference_id = p_ref_id and reversal_of_entry_id is null) then
+    return null;
+  end if;
+
+  v_no := 'AUTO-' || lpad(nextval('gl_auto_entry_seq')::text, 8, '0');
+  insert into journal_entries (company_id, branch_id, entry_no, entry_date, description, source_type,
+                               source_reference_type, source_reference_id, status, reversal_of_entry_id)
+  values (p_company, p_branch, v_no, p_date,
+          case when p_reverse then 'عكس: ' || p_desc else p_desc end,
+          'auto_system', p_ref_type, p_ref_id, 'posted', v_orig)
+  returning id into v_entry;
+
+  if p_reverse then
+    insert into journal_entry_lines (journal_entry_id, line_no, account_id, debit_amount, credit_amount,
+                                     base_amount_usd, party_type, party_id)
+    select v_entry, row_number() over (order by line_no), account_id, credit_amount, debit_amount,
+           base_amount_usd, party_type, party_id
+    from journal_entry_lines where journal_entry_id = v_orig;
+    update journal_entries set status = 'reversed' where id = v_orig;
+  else
+    for l in select * from jsonb_array_elements(p_lines) loop
+      n := n + 1;
+      insert into journal_entry_lines (journal_entry_id, line_no, account_id, debit_amount, credit_amount,
+                                       base_amount_usd, party_type, party_id)
+      values (v_entry, n, (l->>'account')::uuid, (l->>'debit')::numeric, (l->>'credit')::numeric,
+              greatest((l->>'debit')::numeric, (l->>'credit')::numeric),
+              l->>'party_type', nullif(l->>'party_id', '')::uuid);
+    end loop;
   end if;
   return v_entry;
 end;
@@ -267,7 +329,8 @@ create trigger trg_gl_party_movement
   after insert or update of is_reversal on party_financial_movements
   for each row execute function trg_gl_party_movement();
 
--- 6. Payment vouchers of type expense / salary.
+-- 6. Payment vouchers: expenses and employee advances paid out of a cashbox.
+--    (Salaries are posted from salary_records below, so the advance-recovery leg is exact.)
 create or replace function gl_post_payment_voucher(p_id uuid, p_reverse boolean default false)
 returns uuid
 language plpgsql as $$
@@ -277,10 +340,11 @@ declare
   v_date date;
   v_debit uuid;
   v_cash uuid;
+  v_emp uuid;
 begin
   select * into v from payment_vouchers where id = p_id;
   if not found then return null; end if;
-  if v.related_entity_type not in ('expense', 'salary_record') then return null; end if;
+  if v.related_entity_type not in ('expense', 'employee_advance') then return null; end if;
 
   select * into v_set from gl_auto_posting_settings where company_id = v.company_id;
   if not found or not v_set.enabled then return null; end if;
@@ -289,7 +353,7 @@ begin
 
   select account_id into v_debit from gl_account_map
    where company_id = v.company_id
-     and map_key = case v.related_entity_type when 'salary_record' then 'salary_expense' else 'expense_default' end;
+     and map_key = case v.related_entity_type when 'employee_advance' then 'employee_advances' else 'expense_default' end;
   select account_id into v_cash from gl_account_map where company_id = v.company_id and map_key = 'cash';
   if v_debit is null or v_cash is null then
     insert into gl_posting_failures (source_type, source_id, error)
@@ -297,6 +361,11 @@ begin
     return null;
   end if;
 
+  if v.related_entity_type = 'employee_advance' then
+    select employee_id into v_emp from employee_advances where id = v.related_entity_id;
+    return gl_emit_entry(v.company_id, v.branch_id, v_date, 'سلفة موظف ' || v.voucher_no, 'payment_voucher', v.id, p_reverse,
+                         v_debit, v_cash, v.base_amount_usd, 'employee', v_emp, null, null);
+  end if;
   return gl_emit_entry(v.company_id, v.branch_id, v_date, 'سند دفع ' || v.voucher_no, 'payment_voucher', v.id, p_reverse,
                        v_debit, v_cash, v.base_amount_usd, null, null, null, null);
 end;
@@ -323,3 +392,89 @@ drop trigger if exists trg_gl_payment_voucher on payment_vouchers;
 create trigger trg_gl_payment_voucher
   after insert or update of status on payment_vouchers
   for each row execute function trg_gl_payment_voucher();
+
+-- 7. Salaries: posted when a salary record becomes 'paid'.
+--      Dr salary expense (net paid + advances recovered)
+--      Cr cash (net paid)
+--      Cr employee advances (advances recovered)  [party = employee]
+create or replace function gl_post_salary_record(p_id uuid, p_reverse boolean default false)
+returns uuid
+language plpgsql as $$
+declare
+  s salary_records%rowtype;
+  v_set gl_auto_posting_settings%rowtype;
+  v_date date;
+  v_rate numeric;
+  v_expense uuid;
+  v_cash uuid;
+  v_adv uuid;
+  v_paid_usd numeric(14,2);
+  v_ded_usd numeric(14,2);
+  v_gross_usd numeric(14,2);
+  v_lines jsonb;
+begin
+  select * into s from salary_records where id = p_id;
+  if not found then return null; end if;
+
+  select * into v_set from gl_auto_posting_settings where company_id = s.company_id;
+  if not found or not v_set.enabled then return null; end if;
+  v_date := (coalesce(s.paid_at, now()) at time zone 'Asia/Damascus')::date;
+  if v_date < v_set.effective_from then return null; end if;
+
+  v_rate := case when upper(s.currency) = 'USD' then 1
+                 else (select pv.exchange_rate_to_usd from payment_vouchers pv where pv.id = s.salary_payment_voucher_id) end;
+  if v_rate is null then
+    insert into gl_posting_failures (source_type, source_id, error)
+    values ('salary_record', s.id, 'no USD rate for ' || s.currency || ' salary without a payment voucher');
+    return null;
+  end if;
+
+  select account_id into v_expense from gl_account_map where company_id = s.company_id and map_key = 'salary_expense';
+  select account_id into v_cash from gl_account_map where company_id = s.company_id and map_key = 'cash';
+  select account_id into v_adv from gl_account_map where company_id = s.company_id and map_key = 'employee_advances';
+  if v_expense is null or v_cash is null or v_adv is null then
+    insert into gl_posting_failures (source_type, source_id, error)
+    values ('salary_record', s.id, 'missing account mapping for salary');
+    return null;
+  end if;
+
+  v_paid_usd := round(coalesce(s.paid_amount, 0) * v_rate, 2);
+  v_ded_usd := round(coalesce(s.advance_deductions, 0) * v_rate, 2);
+  v_gross_usd := v_paid_usd + v_ded_usd;
+  if v_gross_usd <= 0 then return null; end if;
+
+  v_lines := jsonb_build_array(jsonb_build_object('account', v_expense, 'debit', v_gross_usd, 'credit', 0));
+  if v_paid_usd > 0 then
+    v_lines := v_lines || jsonb_build_array(jsonb_build_object('account', v_cash, 'debit', 0, 'credit', v_paid_usd));
+  end if;
+  if v_ded_usd > 0 then
+    v_lines := v_lines || jsonb_build_array(jsonb_build_object(
+      'account', v_adv, 'debit', 0, 'credit', v_ded_usd, 'party_type', 'employee', 'party_id', s.employee_id));
+  end if;
+
+  return gl_emit_multi(s.company_id, s.branch_id, v_date, 'راتب موظف ' || s.period_month || '/' || s.period_year,
+                       'salary_record', s.id, p_reverse, v_lines);
+end;
+$$;
+
+create or replace function trg_gl_salary_record() returns trigger
+language plpgsql as $$
+begin
+  begin
+    if new.payment_status = 'paid' and old.payment_status is distinct from 'paid' then
+      perform gl_post_salary_record(new.id, false);
+    elsif old.payment_status = 'paid' and new.payment_status is distinct from 'paid' then
+      perform gl_post_salary_record(new.id, true);
+    end if;
+  exception when others then
+    insert into gl_posting_failures (source_type, source_id, error)
+    values ('salary_record', new.id, sqlerrm);
+  end;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_gl_salary_record on salary_records;
+create trigger trg_gl_salary_record
+  after update of payment_status on salary_records
+  for each row execute function trg_gl_salary_record();

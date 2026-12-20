@@ -73,6 +73,9 @@ export interface AdvanceInput {
 
 export interface EmployeeAdvance {
   id: string;
+  /** سند الدفع الذي أخرج النقد من الصندوق (null للسلف القديمة قبل ربطها بالصندوق). */
+  payout_voucher_id?: string | null;
+  payout_cashbox_id?: string | null;
   company_id: string;
   branch_id: string | null;
   employee_id: string;
@@ -411,6 +414,125 @@ export class SalaryRepository {
       ],
     );
     return result.rows[0];
+  }
+
+  /**
+   * Creates an advance AND pays it out of a cashbox in one transaction: a confirmed
+   * payment voucher (related_entity_type 'employee_advance') reduces the cashbox, and the
+   * GL trigger books Dr سلف الموظفين / Cr cash. All-or-nothing.
+   */
+  async createAdvanceWithPayout(
+    input: AdvanceInput & { cashboxId: string },
+    financeRepository: FinanceRepository,
+  ): Promise<EmployeeAdvance> {
+    const client = await pool.connect();
+    try {
+      await client.query('begin');
+      const cur = String(input.currency ?? 'USD').trim().toUpperCase();
+      const cb = (await client.query(
+        `select * from cashboxes where id = $1::uuid and company_id = $2::uuid for update`,
+        [input.cashboxId, input.companyId],
+      )).rows[0];
+      if (!cb) throw new HttpError(400, 'الصندوق غير موجود.');
+      if (cb.is_active === false) throw new HttpError(400, 'الصندوق غير نشط.');
+      if (String(cb.currency_code).toUpperCase() !== cur) {
+        throw new HttpError(400, 'عملة الصندوق لا تطابق عملة السلفة.');
+      }
+      if (Number(cb.current_balance) < input.amount) {
+        throw new HttpError(400, `رصيد الصندوق غير كافٍ لصرف السلفة (الرصيد ${Number(cb.current_balance)}).`);
+      }
+      const emp = (await client.query(
+        `select id, name, code from employees where id = $1::uuid and company_id = $2::uuid`,
+        [input.employeeId, input.companyId],
+      )).rows[0];
+      if (!emp) throw new HttpError(404, 'الموظف غير موجود.');
+
+      const adv = (await client.query<EmployeeAdvance>(
+        `
+        insert into employee_advances(
+          company_id, branch_id, employee_id, amount,
+          currency, exchange_rate_to_usd, advance_date, expected_repay, notes, created_by
+        ) values(
+          $1, $2, $3, $4,
+          $5, $6, coalesce($7::date, current_date), $8, $9, $10
+        )
+        returning *
+        `,
+        [
+          input.companyId, input.branchId ?? null, input.employeeId, input.amount, cur,
+          input.exchangeRateToUsd, input.advanceDate ?? null, input.expectedRepay ?? null,
+          input.notes ?? null, input.createdBy ?? null,
+        ],
+      )).rows[0];
+
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const voucher = await financeRepository.createPaymentVoucherWithClient(client, {
+        voucherNo: `ADV-${stamp}-${String(emp.code || 'EMP').replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}-${String(Date.now()).slice(-6)}`,
+        relatedEntityType: 'employee_advance',
+        relatedEntityId: adv.id,
+        status: 'confirmed',
+        notes: `سلفة موظف: ${emp.name}`,
+        originalAmount: input.amount,
+        originalCurrency: cur,
+        exchangeRateToUsd: input.exchangeRateToUsd,
+        baseAmountUsd: Number((input.amount * input.exchangeRateToUsd).toFixed(2)),
+        createdByUserId: input.createdBy,
+        companyId: input.companyId,
+        branchId: input.branchId ?? undefined,
+        cashboxId: input.cashboxId,
+      });
+
+      const linked = (await client.query<EmployeeAdvance>(
+        `update employee_advances set payout_voucher_id = $2, payout_cashbox_id = $3 where id = $1 returning *`,
+        [adv.id, voucher.id, input.cashboxId],
+      )).rows[0];
+      await client.query('commit');
+      return linked;
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Voids the cash payout of an advance (delete / cancel): cancels the payment voucher so the
+   * cashbox is credited back and the GL entry is reversed. Refused once any part was repaid.
+   * No-op for legacy advances that never had a payout.
+   */
+  async cancelAdvancePayout(
+    advanceId: string,
+    companyId: string,
+    financeRepository: FinanceRepository,
+  ): Promise<boolean> {
+    const client = await pool.connect();
+    try {
+      await client.query('begin');
+      const adv = (await client.query(
+        `select * from employee_advances where id = $1::uuid and company_id = $2::uuid for update`,
+        [advanceId, companyId],
+      )).rows[0];
+      if (!adv || !adv.payout_voucher_id) {
+        await client.query('rollback');
+        return false;
+      }
+      if (Number(adv.repaid_amount) > 0) {
+        throw new HttpError(409, 'لا يمكن إلغاء سلفة سُدِّد جزء منها. سجّلي تسوية بقيد يدوي بدلاً من ذلك.');
+      }
+      const voucher = (await client.query(`select status from payment_vouchers where id = $1::uuid for update`, [adv.payout_voucher_id])).rows[0];
+      if (voucher && voucher.status === 'confirmed') {
+        await financeRepository.updatePaymentVoucherWithClient(client, adv.payout_voucher_id, { status: 'cancelled' });
+      }
+      await client.query(`update employee_advances set payout_voucher_id = null where id = $1::uuid`, [advanceId]);
+      await client.query('commit');
+      return true;
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async updateAdvance(
