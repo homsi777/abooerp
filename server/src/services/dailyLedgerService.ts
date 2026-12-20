@@ -192,6 +192,10 @@ export class DailyLedgerService {
     );
   }
 
+  findRowByTabletReceipt(scope: DataScope, tabletReceiptNo: number) {
+    return this.repo.findRowByTabletReceipt(scope, tabletReceiptNo);
+  }
+
   fetchRowAuditSnapshots(scope: DataScope, rowIds: string[]) {
     return this.repo.fetchRowAuditSnapshots(scope, rowIds);
   }

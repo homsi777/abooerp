@@ -39,7 +39,7 @@ function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-const TABLET_QUEUE_MAX_PAST_DAYS = 14;
+const TABLET_QUEUE_MAX_PAST_DAYS = 60;
 
 function assertLedgerDateAllowed(
   roleCode: string,
@@ -404,6 +404,11 @@ export function createDailyLedgerRouter(
       ownerUserId: string | null | undefined;
     },
   ) {
+    // Re-sent tablet row whose first attempt already landed (reply lost): idempotent success.
+    if (input.rowId == null && input.tabletReceiptNo != null) {
+      const existing = await service.findRowByTabletReceipt(ctx.scope, input.tabletReceiptNo);
+      if (existing) return existing;
+    }
     assertLedgerDateAllowed(
       ctx.roleCode,
       ctx.userType,
@@ -524,6 +529,13 @@ export function createDailyLedgerRouter(
         null;
       const scope = parseDataScope(req);
       const input = upsertRowBodySchema.parse(req.body);
+      if (input.rowId == null && input.tabletReceiptNo != null) {
+        const existing = await service.findRowByTabletReceipt(scope, input.tabletReceiptNo);
+        if (existing) {
+          res.json({ success: true, data: existing });
+          return;
+        }
+      }
       try {
         assertLedgerDateAllowed(
           roleCode,

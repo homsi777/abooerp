@@ -1673,6 +1673,39 @@ export class DailyLedgerRepository {
     return { deletedIds, blockedIds };
   }
 
+  /**
+   * سطر موجود مسبقاً برقم إيصال التابلت (غير محذوف) ضمن شركة المستخدم.
+   * يُستعمل لجعل إعادة إرسال الطابور idempotent: السطر وصل سابقاً والرد ضاع.
+   */
+  async findRowByTabletReceipt(scope: DataScope, tabletReceiptNo: number): Promise<DailyLedgerRowWithSession | null> {
+    if (!scope.companyId) return null;
+    const result = await pool.query<DailyLedgerRowWithSession>(
+      `
+      select
+        r.*,
+        s.branch_id,
+        s.ledger_date,
+        s.line_label,
+        s.origin_label,
+        s.trip_no,
+        s.vehicle_label,
+        s.driver_label,
+        s.driver_id,
+        s.vehicle_id
+      from daily_ledger_rows r
+      join daily_ledger_sessions s on s.id = r.session_id
+      join branches b on b.id = s.branch_id
+      where b.company_id = $1
+        and r.tablet_receipt_no = $2
+        and r.deleted_at is null
+        and s.deleted_at is null
+      limit 1
+      `,
+      [scope.companyId, tabletReceiptNo],
+    );
+    return result.rows[0] ?? null;
+  }
+
   async fetchRowAuditSnapshots(scope: DataScope, rowIds: string[]): Promise<DailyLedgerRowWithSession[]> {
     if (!scope.companyId || !rowIds.length) return [];
     const result = await pool.query<DailyLedgerRowWithSession>(
