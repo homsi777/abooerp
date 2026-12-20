@@ -44,6 +44,7 @@ const GROUPS: FinanceGroup[] = [
     title: 'الدفاتر والتقارير',
     cards: [
       { icon: '🌳', label: 'شجرة الحسابات', path: '/finance/chart-of-accounts', permission: 'finance.read', built: true },
+      { icon: '✍️', label: 'قيود اليومية (قيد يدوي)', path: '/finance/journal-entries', permission: 'finance.read', built: true },
       { icon: '📒', label: 'دفتر الأستاذ (حسب الحساب)', path: '/finance/account-ledger', permission: 'finance.read', built: true },
       { icon: '📊', label: 'أرصدة الحسابات', path: '/finance/account-balances', permission: 'finance.read', built: true },
       { icon: '📘', label: 'دفتر الأستاذ', path: '/finance/general-ledger', permission: 'finance.read', built: true },

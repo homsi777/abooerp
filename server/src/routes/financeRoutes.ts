@@ -2484,6 +2484,8 @@ export function createFinanceRouter(service: FinanceService) {
   });
   const journalEntryCreateSchema = z.object({
     branchId: z.string().uuid().optional(),
+    // YYYY-MM-DD; defaults to today. Future dates are rejected in the repository.
+    entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'صيغة التاريخ غير صحيحة.').optional(),
     description: z.string().optional(),
     lines: z.array(journalLineSchema).min(2),
   });

@@ -25,6 +25,7 @@ import FinanceSectionPending from './pages/finance/FinanceSectionPending';
 import Suppliers from './pages/finance/Suppliers';
 import AccountLedger from './pages/finance/AccountLedger';
 import AccountBalances from './pages/finance/AccountBalances';
+import ManualJournal from './pages/finance/ManualJournal';
 import Custody from './pages/finance/Custody';
 import VehicleTripProfitReport from './pages/finance/VehicleTripProfitReport';
 import CompanyMonthlyReport from './pages/finance/CompanyMonthlyReport';
@@ -503,6 +504,14 @@ export default function App() {
                     <Route path="reconciliation/agent-branch" element={<EmbeddedAgentBranchReconciliation />} />
                     <Route path="reconciliation/ledger" element={<EmbeddedLedgerAudit />} />
                   </Route>
+                  <Route
+                    path="/finance/journal-entries"
+                    element={
+                      <RequirePermission permission="finance.read">
+                        <ManualJournal />
+                      </RequirePermission>
+                    }
+                  />
                   <Route
                     path="/finance/account-ledger"
                     element={

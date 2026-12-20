@@ -160,7 +160,7 @@ export function createAccountReportRouter() {
 
       const lines = await pool.query(
         `${treeCte}
-         select je.id as entry_id, je.entry_no, je.entry_date, je.description, je.status, je.source_type,
+         select je.id as entry_id, je.entry_no, to_char(je.entry_date, 'YYYY-MM-DD') as entry_date, je.description, je.status, je.source_type,
                 coa.account_code, coa.account_name,
                 jel.debit_amount::float8 as debit, jel.credit_amount::float8 as credit,
                 jel.party_type, jel.notes

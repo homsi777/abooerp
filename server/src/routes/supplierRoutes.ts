@@ -157,7 +157,7 @@ export function createSupplierRouter(financeRepository: FinanceRepository) {
         : null;
 
       const lines = await pool.query(
-        `select je.id as entry_id, je.entry_no, je.entry_date, je.description, je.status,
+        `select je.id as entry_id, je.entry_no, to_char(je.entry_date, 'YYYY-MM-DD') as entry_date, je.description, je.status,
                 jel.debit_amount::float8 as debit, jel.credit_amount::float8 as credit, jel.notes,
                 coa.account_code, coa.account_name
          from journal_entry_lines jel

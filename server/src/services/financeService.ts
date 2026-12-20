@@ -1176,6 +1176,7 @@ export class FinanceService {
   async createJournalEntry(
     input: {
       branchId?: string | null;
+      entryDate?: string;
       description?: string;
       lines: Array<{
         accountId: string;
@@ -1195,6 +1196,7 @@ export class FinanceService {
     return this.repository.createJournalEntry({
       companyId: scope.companyId,
       branchId: input.branchId ?? scope.branchId ?? null,
+      entryDate: input.entryDate,
       description: input.description,
       createdByUserId,
       lines: input.lines,

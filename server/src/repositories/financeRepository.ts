@@ -2896,7 +2896,7 @@ export class FinanceRepository {
 
   async listJournalEntries(scope?: DataScope, filters?: { dateFrom?: string; dateTo?: string }) {
     const result = await pool.query(
-      `select je.id, je.entry_no, je.entry_date, je.description, je.status, je.source_type,
+      `select je.id, je.entry_no, to_char(je.entry_date, 'YYYY-MM-DD') as entry_date, je.description, je.status, je.source_type,
               je.created_at,
               coalesce(sum(jel.debit_amount), 0) as total_debit,
               coalesce(sum(jel.credit_amount), 0) as total_credit
@@ -2928,6 +2928,7 @@ export class FinanceRepository {
   async createJournalEntry(input: {
     companyId: string;
     branchId?: string | null;
+    entryDate?: string;
     description?: string;
     createdByUserId?: string | null;
     lines: Array<{
@@ -2944,6 +2945,11 @@ export class FinanceRepository {
     if (input.lines.length < 2) {
       throw new HttpError(400, 'القيد يحتاج سطرين على الأقل.');
     }
+    if (input.entryDate) {
+      const day = Date.parse(`${input.entryDate}T00:00:00Z`);
+      if (!Number.isFinite(day)) throw new HttpError(400, 'تاريخ القيد غير صحيح.');
+      if (day > Date.now() + 36 * 3600 * 1000) throw new HttpError(400, 'لا يمكن إدخال قيد بتاريخ مستقبلي.');
+    }
     if (Math.round(totalDebit * 100) !== Math.round(totalCredit * 100)) {
       throw new HttpError(400, `القيد غير متوازن: مدين ${totalDebit} ≠ دائن ${totalCredit}`);
     }
@@ -2958,10 +2964,10 @@ export class FinanceRepository {
       const entryNo = `JE-${String(countResult.rows[0].n + 1).padStart(6, '0')}`;
 
       const entryResult = await client.query(
-        `insert into journal_entries (company_id, branch_id, entry_no, description, source_type, created_by_user_id)
-         values ($1, $2, $3, $4, 'manual', $5)
+        `insert into journal_entries (company_id, branch_id, entry_no, entry_date, description, source_type, created_by_user_id)
+         values ($1, $2, $3, coalesce($6::date, current_date), $4, 'manual', $5)
          returning *`,
-        [input.companyId, input.branchId ?? null, entryNo, input.description ?? null, input.createdByUserId ?? null],
+        [input.companyId, input.branchId ?? null, entryNo, input.description ?? null, input.createdByUserId ?? null, input.entryDate ?? null],
       );
       const entry = entryResult.rows[0];
 
