@@ -22,6 +22,7 @@ import Settings from './pages/Settings';
 import TelegramSettings from './pages/settings/TelegramSettings';
 import FinanceHome from './pages/finance/FinanceHome';
 import FinanceSectionPending from './pages/finance/FinanceSectionPending';
+import Suppliers from './pages/finance/Suppliers';
 import Custody from './pages/finance/Custody';
 import VehicleTripProfitReport from './pages/finance/VehicleTripProfitReport';
 import CompanyMonthlyReport from './pages/finance/CompanyMonthlyReport';
@@ -394,7 +395,7 @@ export default function App() {
                     path="/finance/suppliers"
                     element={
                       <RequirePermission permission="finance.read">
-                        <FinanceSectionPending label="الموردون" />
+                        <Suppliers />
                       </RequirePermission>
                     }
                   />

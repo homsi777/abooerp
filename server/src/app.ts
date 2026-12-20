@@ -23,6 +23,7 @@ import { localOfflinePolicyMiddleware } from './middleware/localOfflinePolicy.js
 import { FinanceRepository } from './repositories/financeRepository.js';
 import { FinanceService } from './services/financeService.js';
 import { createFinanceRouter } from './routes/financeRoutes.js';
+import { createSupplierRouter } from './routes/supplierRoutes.js';
 import { AuthService } from './services/authService.js';
 import { createAuthRouter } from './routes/authRoutes.js';
 import { BranchRepository } from './repositories/branchRepository.js';
@@ -298,6 +299,7 @@ const goodsPricingRepository = new GoodsPricingRepository();
 const goodsPricingService = new GoodsPricingService(goodsPricingRepository);
 app.use('/api/v1/daily-ledger', createDailyLedgerRouter(dailyLedgerService, dailyLedgerTransferService, goodsPricingService));
 app.use('/api/v1/finance/goods-pricing', createGoodsPricingRouter(goodsPricingService));
+app.use('/api/v1/finance/suppliers', createSupplierRouter(financeRepository));
 app.use('/api/v1/parcels', createParcelTrackingRouter());
 app.use('/api/v1/finance/goods-shipping-prices', createGoodsShippingPricesRouter());
 app.use('/api/v1/sync', createSyncRouter());
