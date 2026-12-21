@@ -603,6 +603,159 @@ export function createFinanceRouter(service: FinanceService) {
     }),
   );
 
+  router.get(
+    '/finance/health-alerts',
+    requireAnyPermissions(['finance.read', 'finance.view', 'finance.write']),
+    asyncHandler(async (req, res) => {
+      const scope = parseDataScope(req);
+      const companyId = scope?.companyId;
+      if (!companyId) throw new HttpError(400, 'تعذر تحديد الشركة.');
+
+      const [negCb, glFail, empAdv, drvAdv] = await Promise.all([
+        pool.query(
+          `select id, code, name, currency_code, coalesce(current_balance, 0)::float8 as current_balance
+             from cashboxes
+            where company_id = $1::uuid and is_active = true and coalesce(current_balance, 0) < -0.01
+            order by current_balance asc`,
+          [companyId],
+        ),
+        pool.query(`select count(*)::int as cnt from gl_posting_failures`),
+        pool.query(
+          `select count(*)::int as cnt,
+                  coalesce(sum(greatest(coalesce(amount, 0) - coalesce(deducted_amount, 0), 0) * coalesce(exchange_rate_to_usd, 1)), 0)::float8 as total_usd
+             from employee_advances
+            where company_id = $1::uuid and deleted_at is null and status <> 'repaid'`,
+          [companyId],
+        ),
+        pool.query(
+          `select count(*)::int as cnt,
+                  coalesce(sum(coalesce(amount_usd, 0)), 0)::float8 as total_usd
+             from driver_trip_advances
+            where settled_at is null`,
+        ),
+      ]);
+
+      res.json({
+        success: true,
+        data: {
+          negativeCashboxes: negCb.rows,
+          glPostingFailuresCount: glFail.rows[0]?.cnt ?? 0,
+          openEmployeeAdvancesCount: empAdv.rows[0]?.cnt ?? 0,
+          openEmployeeAdvancesTotalUsd: Math.round((empAdv.rows[0]?.total_usd ?? 0) * 100) / 100,
+          openDriverAdvancesCount: drvAdv.rows[0]?.cnt ?? 0,
+          openDriverAdvancesTotalUsd: Math.round((drvAdv.rows[0]?.total_usd ?? 0) * 100) / 100,
+        },
+      });
+    }),
+  );
+
+  router.post(
+    '/agents/:agentId/post-commission-gl',
+    requireAnyPermissions(['finance.write', 'finance.cashboxes.manage']),
+    asyncHandler(async (req, res) => {
+      const schema = z.object({
+        fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        notes: z.string().max(400).optional(),
+      });
+      const body = schema.parse(req.body);
+      const agentId = String(req.params.agentId);
+      const scope = parseDataScope(req);
+      const companyId = scope?.companyId;
+      if (!companyId) throw new HttpError(400, 'تعذر تحديد الشركة.');
+
+      const isClosed = await service.isAccountingDateClosed(companyId, body.toDate, scope?.branchId);
+      if (isClosed) {
+        throw new HttpError(409, `لا يمكن ترحيل العمولة لأن تاريخ نهاية الفترة (${body.toDate}) يقع ضمن فترة محاسبية مغلقة.`);
+      }
+
+      const agRes = await pool.query(`select id, name, branch_id from agents where id = $1::uuid`, [agentId]);
+      const agent = agRes.rows[0];
+      if (!agent) throw new HttpError(404, 'الوكيل غير موجود.');
+
+      const sumRes = await pool.query(
+        `select count(*)::int as cnt,
+                coalesce(sum(coalesce(s.agent_commission_amount_snapshot, 0)), 0)::float8 as total_comm
+           from shipments s
+          where s.agent_id = $1::uuid
+            and s.deleted_at is null
+            and upper(coalesce(s.status, '')) <> 'CANCELLED'
+            and (s.created_at at time zone 'Asia/Damascus')::date >= $2::date
+            and (s.created_at at time zone 'Asia/Damascus')::date <= $3::date`,
+        [agentId, body.fromDate, body.toDate],
+      );
+      const shipmentCount = sumRes.rows[0]?.cnt ?? 0;
+      const totalCommissionUsd = Math.round((sumRes.rows[0]?.total_comm ?? 0) * 100) / 100;
+      if (totalCommissionUsd <= 0) {
+        throw new HttpError(400, 'لا توجد عمولات مستحقة للترحيل لهذا الوكيل ضمن الفترة المحددة.');
+      }
+
+      const refRes = await pool.query(
+        `select md5($1::text)::uuid as ref_id`,
+        [`agent_comm:${agentId}:${body.fromDate}:${body.toDate}`],
+      );
+      const refId = refRes.rows[0].ref_id;
+
+      const existingEntry = await pool.query(
+        `select id, entry_no from journal_entries
+          where source_type = 'auto_system'
+            and source_reference_type = 'agent_commission_period'
+            and source_reference_id = $1::uuid
+            and status = 'posted'
+          limit 1`,
+        [refId],
+      );
+      if (existingEntry.rowCount) {
+        res.json({
+          success: true,
+          data: {
+            alreadyPosted: true,
+            entryId: existingEntry.rows[0].id,
+            entryNo: existingEntry.rows[0].entry_no,
+            totalCommissionUsd,
+            shipmentCount,
+          },
+        });
+        return;
+      }
+
+      const mapRes = await pool.query(
+        `select map_key, account_id from gl_account_map
+          where company_id = $1::uuid and map_key in ('agent_commission_expense', 'control_agent')`,
+        [companyId],
+      );
+      const expAcct = mapRes.rows.find((r: any) => r.map_key === 'agent_commission_expense')?.account_id;
+      const agentAcct = mapRes.rows.find((r: any) => r.map_key === 'control_agent')?.account_id;
+      if (!expAcct || !agentAcct) {
+        throw new HttpError(500, 'تعذر العثور على حساب عمولات الوكلاء (5200) أو ذمم الوكلاء (1420) في دليل الحسابات.');
+      }
+
+      const desc = body.notes?.trim()
+        ? `عمولة ${agent.name} (${body.fromDate} → ${body.toDate}) | ${body.notes.trim()}`
+        : `ترحيل عمولة ${agent.name} عن الفترة ${body.fromDate} → ${body.toDate} (${shipmentCount} شحنة)`;
+
+      const emitRes = await pool.query(
+        `select gl_emit_entry(
+           $1::uuid, $2::uuid, $3::date, $4::text,
+           'agent_commission_period', $5::uuid, false,
+           $6::uuid, $7::uuid, $8::numeric,
+           null, null, 'agent', $9::uuid
+         ) as entry_id`,
+        [companyId, agent.branch_id ?? scope?.branchId ?? null, body.toDate, desc, refId, expAcct, agentAcct, totalCommissionUsd, agentId],
+      );
+
+      res.status(201).json({
+        success: true,
+        data: {
+          alreadyPosted: false,
+          entryId: emitRes.rows[0]?.entry_id ?? null,
+          totalCommissionUsd,
+          shipmentCount,
+        },
+      });
+    }),
+  );
+
   router.post(
     '/cashboxes/transfer',
     requireAnyPermissions(['finance.cashboxes.manage', 'finance.write']),
