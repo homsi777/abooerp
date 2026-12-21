@@ -615,6 +615,7 @@ class ShiftViewModel(
                 weightKg = weightKg.takeIf { it > 0 },
                 senderName = senderName,
                 receiverName = receiverName,
+                receiverPhone = receiverPhone.trim().ifBlank { null },
                 collectAmountUsd = usd(collectAmount),
                 prepaidAmountUsd = usd(prepaidAmount),
                 hawalaAmountUsd = usd(hawalaAmount),
@@ -672,7 +673,10 @@ class ShiftViewModel(
         val row = queue.find { it.localId == localId && it.status == QueuedRowStatus.PENDING } ?: return
         _saveState.value = SaveRowState.Saving
         try {
-            val response = apiService.upsertLedgerRow(row.request)
+            val response = apiService.upsertLedgerRow(
+                // Rows queued by older builds carry the phone only on the queue entry, not in the request.
+                if (row.request.receiverPhone == null && row.receiverPhone.isNotBlank()) row.request.copy(receiverPhone = row.receiverPhone.trim()) else row.request,
+            )
             if (response.success && response.data != null) {
                 markSynced(localId, response.data)
                 _saveState.value = SaveRowState.Idle
@@ -836,12 +840,15 @@ class ShiftViewModel(
             weightKg = weightKg?.toDoubleOrNull(),
             senderName = senderName,
             receiverName = receiverName,
+            receiverPhone = receiverPhone,
             collectAmountUsd = collectAmountUsd?.toDoubleOrNull(),
             prepaidAmountUsd = prepaidAmountUsd?.toDoubleOrNull(),
             hawalaAmountUsd = hawalaAmountUsd?.toDoubleOrNull(),
             transferServiceFeeUsd = transferServiceFeeUsd?.toDoubleOrNull(),
             notes = notes,
         ),
+        // The server stores +963…; show the local 09… form on the device.
+        receiverPhone = receiverPhone?.let { if (it.startsWith("+963")) "0" + it.removePrefix("+963") else it } ?: "",
         // Rows that came back from the server have only the one notes
         // field, so that is the best "what the employee wrote" we have.
         userNotes = notes ?: "",

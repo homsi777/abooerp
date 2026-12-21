@@ -86,6 +86,8 @@ data class UpsertLedgerRowRequest(
     val weightKg: Double? = null,
     val senderName: String? = null,
     val receiverName: String? = null,
+    /** Receiver phone as typed (server normalises to +963…). Null = leave the stored value untouched. */
+    val receiverPhone: String? = null,
     val collectAmountUsd: Double? = null,
     val prepaidAmountUsd: Double? = null,
     val hawalaAmountUsd: Double? = null,
@@ -106,6 +108,7 @@ data class LedgerRowRemote(
     @com.squareup.moshi.Json(name = "weight_kg") val weightKg: String?,
     @com.squareup.moshi.Json(name = "sender_name") val senderName: String?,
     @com.squareup.moshi.Json(name = "receiver_name") val receiverName: String?,
+    @com.squareup.moshi.Json(name = "receiver_phone") val receiverPhone: String? = null,
     @com.squareup.moshi.Json(name = "collect_amount_usd") val collectAmountUsd: String?,
     @com.squareup.moshi.Json(name = "prepaid_amount_usd") val prepaidAmountUsd: String?,
     @com.squareup.moshi.Json(name = "hawala_amount_usd") val hawalaAmountUsd: String?,
