@@ -3,6 +3,8 @@
  * المواقع بالمليمتر من الحافة اليسرى/العليا لكل إيصال.
  */
 
+import { loadSypRate } from './sypRate';
+
 export type MahmoudReceiptRow = {
   receiptNo: string;
   date: string;
@@ -358,6 +360,19 @@ function fieldDataAttrs(slotIndex: number, key: string, field: FieldDef) {
   ].join(' ');
 }
 
+/**
+ * مبلغ بالدولار مع مقابله بالليرة: عند وجود سعر صرف يصير النص «12$» ويُضاف سطر «1,800 SY» تحته.
+ * سطر الليرة بموضع مطلق تحت الحقل نفسه فلا يتحرك الحقل ولا تتغير مواقع المطبوع؛ بلا سعر صرف يبقى النص كما كان.
+ */
+function usdWithSyp(raw: string, rate: number, prefix = ''): { text: string; syp: string } {
+  const n = Number(String(raw ?? '').replace(/,/g, '').replace(/[^\d.-]/g, ''));
+  if (!(rate > 0) || !Number.isFinite(n) || n <= 0) return { text: raw ? prefix + raw : '', syp: '' };
+  return {
+    text: `${prefix}\u2066${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}$\u2069`,
+    syp: `${Math.round(n * rate).toLocaleString('en-US')} SY`,
+  };
+}
+
 function renderField(
   slotIndex: number,
   key: string,
@@ -365,10 +380,13 @@ function renderField(
   field: FieldDef,
   debug: boolean,
   transform?: MahmoudPrintTransform | null,
+  sypText = '',
 ) {
   const resolved = transform ? resolveFieldForPrint(field, transform) : field;
   const debugClass = debug ? ' debug-field' : '';
-  return `<div class="field align-${resolved.align}${debugClass}" ${fieldDataAttrs(slotIndex, key, field)} style="${fieldStyle(resolved)}">${escapeHtml(value)}</div>`;
+  const sypHtml = sypText ? `<span class="syp-line">${escapeHtml(sypText)}</span>` : '';
+  const moneyClass = sypText ? ' has-syp' : '';
+  return `<div class="field align-${resolved.align}${debugClass}${moneyClass}" ${fieldDataAttrs(slotIndex, key, field)} style="${fieldStyle(resolved)}">${escapeHtml(value)}${sypHtml}</div>`;
 }
 
 function renderReceiptSlot(
@@ -377,6 +395,7 @@ function renderReceiptSlot(
   debug: boolean,
   slotLayouts: MahmoudReceiptSlotLayouts,
   transform?: MahmoudPrintTransform | null,
+  sypRate = 0,
 ) {
   const visualIndex = transform ? resolveSlotIndex(slotIndex, transform) : slotIndex;
   const slotTop = visualIndex * MAHMOUD_RECEIPT_SLOT_HEIGHT_MM + MAHMOUD_RECEIPT_PAGE_OFFSET.topMm;
@@ -385,7 +404,8 @@ function renderReceiptSlot(
   // لا مربع مطبوع لهذين الحقلين على الورقة — نضيف تسمية مصغّرة ضمن القيمة
   // نفسها («أجور: ٢») ليبقيا مفهومين دون الاعتماد على تسمية مطبوعة مسبقاً.
   const transferServiceFeeValue = String(row.transferServiceFee ?? '').trim();
-  const transferServiceFeeText = transferServiceFeeValue ? `أجور: ${transferServiceFeeValue}` : '';
+  const feeParts = usdWithSyp(transferServiceFeeValue, sypRate, 'أجور: ');
+  const transferServiceFeeText = feeParts.text;
 
   const totalValue = formatReceiptMoneySum(
     row.collectAmount,
@@ -393,21 +413,25 @@ function renderReceiptSlot(
     row.transferServiceFee,
     row.prepaidAmount,
   );
-  const totalText = totalValue ? `المجموع: ${totalValue}` : '';
+  const totalParts = usdWithSyp(totalValue, sypRate, 'المجموع: ');
+  const totalText = totalParts.text;
+  const hawalaParts = usdWithSyp(row.hawalaAmount, sypRate);
+  const amountParts = usdWithSyp(row.collectAmount, sypRate);
+  const prepaidParts = usdWithSyp(row.prepaidAmount, sypRate);
 
   return `<div class="receipt-slot" data-slot-index="${slotIndex}" data-base-top="${slotTop}" style="top:${slotTop}mm;height:${MAHMOUD_RECEIPT_SLOT_HEIGHT_MM}mm">
   ${renderField(slotIndex, 'receiptNo', row.receiptNo, L.receiptNo, debug, transform)}
   ${renderField(slotIndex, 'date', row.date, L.date, debug, transform)}
   ${renderField(slotIndex, 'destination', row.destination, L.destination, debug, transform)}
   ${renderField(slotIndex, 'receiver', row.receiver, L.receiver, debug, transform)}
-  ${renderField(slotIndex, 'hawala', row.hawalaAmount, L.hawala, debug, transform)}
-  ${renderField(slotIndex, 'amount', row.collectAmount, L.amount, debug, transform)}
-  ${renderField(slotIndex, 'prepaid', row.prepaidAmount, L.prepaid, debug, transform)}
+  ${renderField(slotIndex, 'hawala', hawalaParts.text, L.hawala, debug, transform, hawalaParts.syp)}
+  ${renderField(slotIndex, 'amount', amountParts.text, L.amount, debug, transform, amountParts.syp)}
+  ${renderField(slotIndex, 'prepaid', prepaidParts.text, L.prepaid, debug, transform, prepaidParts.syp)}
   ${renderField(slotIndex, 'parcelCount', row.parcelCount, L.parcelCount, debug, transform)}
   ${renderField(slotIndex, 'parcelType', row.parcelType, L.parcelType, debug, transform)}
   ${renderField(slotIndex, 'sender', row.sender, L.sender, debug, transform)}
-  ${transferServiceFeeText ? renderField(slotIndex, 'transferServiceFee', transferServiceFeeText, L.transferServiceFee, debug, transform) : ''}
-  ${totalText ? renderField(slotIndex, 'total', totalText, L.total, debug, transform) : ''}
+  ${transferServiceFeeText ? renderField(slotIndex, 'transferServiceFee', transferServiceFeeText, L.transferServiceFee, debug, transform, feeParts.syp) : ''}
+  ${totalText ? renderField(slotIndex, 'total', totalText, L.total, debug, transform, totalParts.syp) : ''}
 </div>`;
 }
 
@@ -418,9 +442,10 @@ function renderPage(
   overlay: boolean,
   slotLayouts: MahmoudReceiptSlotLayouts,
   transform?: MahmoudPrintTransform | null,
+  sypRate = 0,
 ) {
   const body = rows
-    .map((row, i) => renderReceiptSlot(row, i, debug, slotLayouts, transform))
+    .map((row, i) => renderReceiptSlot(row, i, debug, slotLayouts, transform, sypRate))
     .join('\n');
   const overlayClass = overlay ? ' sheet-overlay' : '';
   return `<section class="sheet${overlayClass}" data-page="${pageIndex + 1}">${body}</section>`;
@@ -670,8 +695,11 @@ export function buildMahmoudPreprintedReceiptHtml(
     slotLayouts?: MahmoudReceiptSlotLayouts;
     /** true = عكس عمودي للطباعة على Canon */
     applyPrintTransform?: boolean;
+    /** ليرة سورية لكل 1 دولار؛ الافتراضي السعر المحفوظ بالمتصفح، 0 = بلا ليرة. */
+    sypRate?: number;
   },
 ) {
+  const sypRate = options?.sypRate ?? loadSypRate();
   const debug = Boolean(options?.debug);
   const overlay = options?.overlay ?? debug;
   const applyPrintTransform = options?.applyPrintTransform ?? false;
@@ -680,9 +708,9 @@ export function buildMahmoudPreprintedReceiptHtml(
   const title = options?.title ?? 'طباعة إيصالات — نقليات المحمود';
   const pages: string[] = [];
   for (let i = 0; i < rows.length; i += 4) {
-    pages.push(renderPage(rows.slice(i, i + 4), pages.length, debug, overlay, slotLayouts, transform));
+    pages.push(renderPage(rows.slice(i, i + 4), pages.length, debug, overlay, slotLayouts, transform, sypRate));
   }
-  if (!pages.length) pages.push(renderPage([], 0, debug, overlay, slotLayouts, transform));
+  if (!pages.length) pages.push(renderPage([], 0, debug, overlay, slotLayouts, transform, sypRate));
 
   const calibrationPanel = debug
     ? `<aside class="calibration-panel no-print">
@@ -854,6 +882,19 @@ export function buildMahmoudPreprintedReceiptHtml(
       direction: rtl;
       background: transparent;
       font-weight: 600;
+    }
+    /* سطر الليرة تحت حقل المبلغ بموضع مطلق: لا يحرّك الحقل ولا يغيّر مواقع المطبوع */
+    .field.has-syp { overflow: visible; text-overflow: clip; }
+    .field .syp-line {
+      position: absolute;
+      top: 100%;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.72em;
+      font-weight: 600;
+      white-space: nowrap;
+      direction: ltr;
+      line-height: 1.05;
     }
     .field.align-center { justify-content: center; text-align: center; }
     .field.align-right { justify-content: flex-end; text-align: right; padding-inline-end: 0.4mm; }
