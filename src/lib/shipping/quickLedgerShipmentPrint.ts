@@ -6,6 +6,7 @@ import {
 import { remoteRowCollectionUsd } from './dailyLedgerPrintable';
 import type { RemoteDailyLedgerRow } from './dailyLedgerTypes';
 import { phoneToLocalDisplay } from './phoneNormalize';
+import { loadSypRate } from './sypRate';
 
 export type QuickLedgerPrintRow = {
   receiptNo: string;
@@ -61,8 +62,11 @@ export function buildQuickLedgerPrintHtml(
     driverName: string;
     /** طباعة أعمدة الإدخال فقط — بدون عمود الجهة (لنتائج البحث) */
     entryColumnsOnly?: boolean;
+    /** ليرة سورية لكل 1 دولار للعرض بجانب الدولار؛ الافتراضي السعر المحفوظ بالمتصفح. 0 = بلا ليرة. */
+    sypRate?: number;
   },
 ) {
+  const sypRate = meta.sypRate ?? loadSypRate();
   const num = (value: string): number => {
     const n = Number(String(value).replace(/[^\d.-]/g, ''));
     return Number.isFinite(n) ? n : 0;
@@ -82,6 +86,12 @@ export function buildQuickLedgerPrintHtml(
   const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
   const tons = (totals.weightKg / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 });
   const entryOnly = meta.entryColumnsOnly === true;
+  /** خلية مبلغ: بوجود سعر الصرف يظهر الدولار ثم الليرة السورية بسطرين وبنفس ترتيب الشاشة (12$ ثم 1,800 SY)؛ وإلا النص كما كان. */
+  const moneyCell = (raw: string | number): string => {
+    const n = typeof raw === 'number' ? raw : num(raw);
+    if (!(sypRate > 0) || !(n > 0)) return escapePrintHtml(typeof raw === 'number' ? fmt(raw) : raw);
+    return `<span class="usd">${escapePrintHtml(fmt(n))}$</span><span class="syp">${escapePrintHtml(Math.round(n * sypRate).toLocaleString('en-US'))} SY</span>`;
+  };
 
   const bodyRows = rows
     .map((row) => {
@@ -92,10 +102,10 @@ export function buildQuickLedgerPrintHtml(
 <td class="col-type">${escapePrintHtml(row.parcelType)}</td>
 <td class="col-count">${escapePrintHtml(row.parcelCount)}</td>
 <td class="col-weight">${escapePrintHtml(row.weightKg)}</td>
-<td class="col-money">${escapePrintHtml(row.collectAmount)}</td>
-<td class="col-money">${escapePrintHtml(row.hawalaAmount)}</td>
-<td class="col-money">${escapePrintHtml(row.transferServiceFee)}</td>
-<td class="col-money">${escapePrintHtml(row.prepaidAmount)}</td>
+<td class="col-money">${moneyCell(row.collectAmount)}</td>
+<td class="col-money">${moneyCell(row.hawalaAmount)}</td>
+<td class="col-money">${moneyCell(row.transferServiceFee)}</td>
+<td class="col-money">${moneyCell(row.prepaidAmount)}</td>
 <td class="col-party">${escapePrintHtml(row.sender)}</td>
 <td class="col-party">${escapePrintHtml(row.receiver)}</td>
 <td class="col-phone">${escapePrintHtml(row.receiverPhone ?? '')}</td>
@@ -111,10 +121,10 @@ ${destCell}
 <td colspan="1">الإجمالي — ${rows.length} سطر / ${tons} طن</td>
 <td class="col-count">${fmt(totals.pieces)}</td>
 <td class="col-weight">${fmt(totals.weightKg)}</td>
-<td class="col-money">${fmt(totals.collect)}</td>
-<td class="col-money">${fmt(totals.hawala)}</td>
-<td class="col-money">${fmt(totals.fee)}</td>
-<td class="col-money">${fmt(totals.prepaid)}</td>
+<td class="col-money">${moneyCell(totals.collect)}</td>
+<td class="col-money">${moneyCell(totals.hawala)}</td>
+<td class="col-money">${moneyCell(totals.fee)}</td>
+<td class="col-money">${moneyCell(totals.prepaid)}</td>
 <td colspan="${footColspan}"></td>
 </tr>`;
 
@@ -140,22 +150,24 @@ ${destCell}
     @page { size: A4 portrait; margin: 12mm 8mm; }
     html, body { margin: 0; padding: 0; background: white; font-family: Tahoma, Arial, sans-serif; color: #10251f; }
     ${companyPrintHeaderStyles()}
-    table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; page-break-inside: auto; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; page-break-inside: auto; }
     thead { display: table-header-group; }
     tr { page-break-inside: avoid; page-break-after: auto; }
     th, td { border: 1px solid #7f93a7; padding: 3px 2px; vertical-align: middle; line-height: 1.15; }
     th { background: #dce8e5; font-weight: 800; text-align: center; min-height: 30px; word-break: break-word; }
     td { text-align: center; min-height: 22px; background: #fff; white-space: nowrap; overflow: hidden; }
     .col-receipt { width: 6%; }
-    .col-dest { width: 8%; }
-    .col-type { width: 10%; }
-    .col-count { width: 4%; }
-    .col-weight { width: 8%; min-width: 14mm; direction: ltr; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .col-dest { width: 7%; }
+    .col-type { width: 9%; }
+    .col-count { width: 5%; }
+    .col-weight { width: 7%; min-width: 12mm; direction: ltr; font-size: 11px; font-variant-numeric: tabular-nums; }
     td.col-weight, th.col-weight { overflow: visible; padding-inline: 3px; }
-    .col-party { width: 11%; text-align: right; }
-    .col-phone { width: 9%; direction: ltr; font-size: 12px; font-variant-numeric: tabular-nums; }
-    .col-notes { width: 9%; text-align: right; white-space: normal; word-break: break-word; }
-    .col-money { width: 5.5%; direction: ltr; font-size: 12px; }
+    .col-party { width: 10.5%; text-align: right; }
+    .col-phone { width: 8.5%; direction: ltr; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .col-notes { width: 8%; text-align: right; white-space: normal; word-break: break-word; }
+    .col-money { width: 7%; direction: ltr; font-size: 11px; }
+    .col-money .usd, .col-money .syp { display: block; line-height: 1.2; }
+    .col-money .syp { font-size: 9px; color: #334155; }
     th.col-money { font-size: 10px; line-height: 1.1; padding: 2px 1px; }
     tfoot { display: table-footer-group; }
     tr.totals-row td { background: #dce8e5; font-weight: 800; text-align: center; }
