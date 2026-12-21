@@ -1,3 +1,4 @@
+import { pool } from '../db/pool.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import type { FinanceService } from '../services/financeService.js';
@@ -599,6 +600,171 @@ export function createFinanceRouter(service: FinanceService) {
         isActive,
       });
       res.json({ success: true, data: rows });
+    }),
+  );
+
+  router.post(
+    '/cashboxes/transfer',
+    requireAnyPermissions(['finance.cashboxes.manage', 'finance.write']),
+    asyncHandler(async (req, res) => {
+      const schema = z.object({
+        fromCashboxId: z.string().uuid(),
+        toCashboxId: z.string().uuid(),
+        fromAmount: z.coerce.number().positive(),
+        toAmount: z.coerce.number().positive().optional(),
+        fromRateToUsd: z.coerce.number().positive().optional(),
+        toRateToUsd: z.coerce.number().positive().optional(),
+        transferDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        notes: z.string().max(500).optional(),
+      });
+      const body = schema.parse(req.body);
+      if (body.fromCashboxId === body.toCashboxId) {
+        throw new HttpError(400, 'لا يمكن المناقلة من الصندوق إلى نفسه.');
+      }
+      const scope = parseDataScope(req);
+      const userContext = (req as any).requestUserContext;
+      const companyId = scope?.companyId;
+      if (!companyId) throw new HttpError(400, 'تعذر تحديد الشركة.');
+
+      const effectiveDate = body.transferDate ?? new Date().toISOString().slice(0, 10);
+      const isClosed = await service.isAccountingDateClosed(companyId, effectiveDate, scope?.branchId);
+      if (isClosed) {
+        throw new HttpError(409, `لا يمكن تنفيذ المناقلة لأن التاريخ (${effectiveDate}) يقع ضمن فترة محاسبية مغلقة.`);
+      }
+
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        const cbRes = await client.query(
+          `select id, company_id, branch_id, agent_id, code, name, currency_code, gl_account_id
+             from cashboxes
+            where id = any($1::uuid[]) and company_id = $2::uuid`,
+          [[body.fromCashboxId, body.toCashboxId], companyId],
+        );
+        const fromCb = cbRes.rows.find((r: any) => r.id === body.fromCashboxId);
+        const toCb = cbRes.rows.find((r: any) => r.id === body.toCashboxId);
+        if (!fromCb || !toCb) throw new HttpError(404, 'أحد الصندوقين غير موجود.');
+
+        const fromCur = String(fromCb.currency_code).toUpperCase();
+        const toCur = String(toCb.currency_code).toUpperCase();
+        const fromAmount = Math.round(body.fromAmount * 100) / 100;
+        const toAmount = Math.round((body.toAmount ?? (fromCur === toCur ? fromAmount : 0)) * 100) / 100;
+        if (toAmount <= 0) {
+          throw new HttpError(400, 'يرجى إدخال المبلغ الوارد بالعملة المستلمة.');
+        }
+
+        const fromRate = fromCur === 'USD' ? 1 : (body.fromRateToUsd ?? 1);
+        const toRate = toCur === 'USD' ? 1 : (body.toRateToUsd ?? 1);
+        const fromUsd = Math.round(fromAmount * fromRate * 100) / 100;
+        const toUsd = Math.round(toAmount * toRate * 100) / 100;
+
+        const ts = Date.now();
+        const createdAt = `${effectiveDate}T12:00:00.000Z`;
+        const noteText = body.notes?.trim()
+          ? `مناقلة: ${fromCb.name} → ${toCb.name} | ${body.notes.trim()}`
+          : `مناقلة: ${fromCb.name} (${fromCur}) → ${toCb.name} (${toCur})`;
+
+        const pvRes = await client.query(
+          `insert into payment_vouchers(
+             voucher_no, company_id, branch_id, agent_id, cashbox_id,
+             related_entity_type, status, notes,
+             original_amount, original_currency, exchange_rate_to_usd, base_amount_usd,
+             created_by_user_id, created_at
+           ) values ($1,$2,$3,$4,$5,'cashbox_transfer','confirmed',$6,$7,$8,$9,$10,$11,$12::timestamptz)
+           returning id, voucher_no`,
+          [
+            `TRF-OUT-${ts}`, companyId, fromCb.branch_id ?? null, fromCb.agent_id ?? null, fromCb.id,
+            noteText, fromAmount, fromCur, fromRate, fromUsd, userContext?.userId ?? null, createdAt,
+          ],
+        );
+        const pvId = pvRes.rows[0].id;
+
+        await client.query(
+          `insert into cashbox_transactions(
+             company_id, branch_id, agent_id, cashbox_id,
+             transaction_type, source_voucher_type, source_voucher_id,
+             notes, original_amount, original_currency, exchange_rate_to_usd, base_amount_usd,
+             created_by_user_id, created_at
+           ) values ($1,$2,$3,$4,'outflow','payment',$5,$6,$7,$8,$9,$10,$11,$12::timestamptz)`,
+          [
+            companyId, fromCb.branch_id ?? null, fromCb.agent_id ?? null, fromCb.id,
+            pvId, noteText, fromAmount, fromCur, fromRate, fromUsd, userContext?.userId ?? null, createdAt,
+          ],
+        );
+        await client.query(
+          `update cashboxes set current_balance = coalesce(current_balance, 0) - $1, updated_at = now() where id = $2`,
+          [fromAmount, fromCb.id],
+        );
+
+        const rvRes = await client.query(
+          `insert into receipt_vouchers(
+             voucher_no, company_id, branch_id, agent_id, cashbox_id,
+             related_entity_type, related_entity_id, status, notes,
+             original_amount, original_currency, exchange_rate_to_usd, base_amount_usd,
+             created_by_user_id, created_at
+           ) values ($1,$2,$3,$4,$5,'cashbox_transfer',$6,'confirmed',$7,$8,$9,$10,$11,$12,$13::timestamptz)
+           returning id, voucher_no`,
+          [
+            `TRF-IN-${ts}`, companyId, toCb.branch_id ?? null, toCb.agent_id ?? null, toCb.id,
+            pvId, noteText, toAmount, toCur, toRate, toUsd, userContext?.userId ?? null, createdAt,
+          ],
+        );
+        const rvId = rvRes.rows[0].id;
+
+        await client.query(
+          `insert into cashbox_transactions(
+             company_id, branch_id, agent_id, cashbox_id,
+             transaction_type, source_voucher_type, source_voucher_id,
+             notes, original_amount, original_currency, exchange_rate_to_usd, base_amount_usd,
+             created_by_user_id, created_at
+           ) values ($1,$2,$3,$4,'inflow','receipt',$5,$6,$7,$8,$9,$10,$11,$12::timestamptz)`,
+          [
+            companyId, toCb.branch_id ?? null, toCb.agent_id ?? null, toCb.id,
+            rvId, noteText, toAmount, toCur, toRate, toUsd, userContext?.userId ?? null, createdAt,
+          ],
+        );
+        await client.query(
+          `update cashboxes set current_balance = coalesce(current_balance, 0) + $1, updated_at = now() where id = $2`,
+          [toAmount, toCb.id],
+        );
+
+        const glFromRes = await client.query(`select gl_resolve_cash_account($1::uuid, $2::uuid) as acct`, [companyId, fromCb.id]);
+        const glToRes = await client.query(`select gl_resolve_cash_account($1::uuid, $2::uuid) as acct`, [companyId, toCb.id]);
+        const fromGl = glFromRes.rows[0]?.acct;
+        const toGl = glToRes.rows[0]?.acct;
+        if (fromGl && toGl) {
+          const fxDiff = Math.round((fromUsd - toUsd) * 100) / 100;
+          const lines: Array<{ account: string; debit: number; credit: number }> = [
+            { account: toGl, debit: toUsd, credit: 0 },
+            { account: fromGl, debit: 0, credit: fromUsd },
+          ];
+          if (Math.abs(fxDiff) >= 0.01) {
+            const fxRes = await client.query(
+              `select account_id from gl_account_map where company_id = $1::uuid and map_key = 'fx_diff' limit 1`,
+              [companyId],
+            );
+            const fxAcct = fxRes.rows[0]?.account_id;
+            if (fxAcct) {
+              lines.push(fxDiff > 0 ? { account: fxAcct, debit: fxDiff, credit: 0 } : { account: fxAcct, debit: 0, credit: Math.abs(fxDiff) });
+            }
+          }
+          await client.query(
+            `select gl_emit_multi($1::uuid, $2::uuid, $3::date, $4::text, 'cashbox_transfer', $5::uuid, false, $6::jsonb)`,
+            [companyId, fromCb.branch_id ?? toCb.branch_id ?? null, effectiveDate, noteText, pvId, JSON.stringify(lines)],
+          );
+        }
+
+        await client.query('commit');
+        res.status(201).json({
+          success: true,
+          data: { paymentVoucherId: pvId, receiptVoucherId: rvId, fromAmount, fromCur, toAmount, toCur },
+        });
+      } catch (err) {
+        await client.query('rollback');
+        throw err;
+      } finally {
+        client.release();
+      }
     }),
   );
 
