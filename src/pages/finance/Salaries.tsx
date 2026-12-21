@@ -773,7 +773,12 @@ function SalaryPayPanel({
     setLoadingAdvances(true);
     httpClient
       .get<Advance[]>(`/employee-advances?employeeId=${employee.id}`)
-      .then((rows) => setOpenAdvances(rows.filter((a) => a.status === 'pending' || a.status === 'partially_repaid')))
+      .then((rows) => {
+        const open = rows.filter((a) => a.status === 'pending' || a.status === 'partially_repaid');
+        setOpenAdvances(open);
+        // السلفة المفتوحة تُربط بالراتب تلقائياً (محدّدة افتراضياً) ويمكن إلغاء تحديدها.
+        setSelectedAdvanceIds((prev) => (prev.size ? prev : new Set(open.map((x) => x.id))));
+      })
       .catch(() => setOpenAdvances([]))
       .finally(() => setLoadingAdvances(false));
   };
@@ -1050,7 +1055,12 @@ function WeeklySalaryPayModal({
   const reloadAdvances = () => {
     httpClient
       .get<Advance[]>(`/employee-advances?employeeId=${employee.id}`)
-      .then((rows) => setOpenAdvances(rows.filter((a) => a.status === 'pending' || a.status === 'partially_repaid')))
+      .then((rows) => {
+        const open = rows.filter((a) => a.status === 'pending' || a.status === 'partially_repaid');
+        setOpenAdvances(open);
+        // السلفة المفتوحة تُربط بالراتب تلقائياً (محدّدة افتراضياً) ويمكن إلغاء تحديدها.
+        setSelectedAdvanceIds((prev) => (prev.size ? prev : new Set(open.map((x) => x.id))));
+      })
       .catch(() => setOpenAdvances([]));
   };
 

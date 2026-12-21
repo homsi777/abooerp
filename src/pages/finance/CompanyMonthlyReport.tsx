@@ -24,6 +24,9 @@ export default function CompanyMonthlyReport() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
   const [cashbox, setCashbox] = useState<BackendCashboxRecord | null>(null);
+  // كل الصناديق النشطة — التقرير الشهري يُعرض لكل صندوق على حدة.
+  const [boxes, setBoxes] = useState<BackendCashboxRecord[]>([]);
+  const [selectedBoxId, setSelectedBoxId] = useState('');
   const [statement, setStatement] = useState<BackendCashboxStatement | null>(null);
   const [rows, setRows] = useState<BackendCashboxMovementRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,12 +38,18 @@ export default function CompanyMonthlyReport() {
     setLoading(true);
     setNotFound(false);
     try {
-      let box = cashbox;
-      if (!box) {
-        const all = await phase3FinanceGateway.cashbox.listMaster({ type: 'COMPANY' });
-        box = all.find((c) => c.code === 'CASH-GENERAL-USD') ?? all[0] ?? null;
-        setCashbox(box);
+      let list = boxes;
+      if (!list.length) {
+        const all = await phase3FinanceGateway.cashbox.listMaster();
+        list = all.filter((c) => c.is_active);
+        setBoxes(list);
       }
+      let box = list.find((c) => c.id === selectedBoxId) ?? null;
+      if (!box) {
+        box = list.find((c) => c.code === 'CASH-GENERAL-USD') ?? list[0] ?? null;
+        if (box) setSelectedBoxId(box.id);
+      }
+      setCashbox(box);
       if (!box) {
         setNotFound(true);
         setStatement(null);
@@ -60,7 +69,7 @@ export default function CompanyMonthlyReport() {
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year, month]);
+  }, [year, month, selectedBoxId]);
 
   useEffect(() => {
     void load();
@@ -112,7 +121,7 @@ export default function CompanyMonthlyReport() {
 
   const exportPdf = async () => {
     const result = await exportPdfTable({
-      title: 'التقرير الشهري — الصندوق العام',
+      title: `التقرير الشهري — ${cashbox?.name ?? 'الصندوق'}`,
       subtitle: monthLabel,
       defaultFileName: `company-monthly-report-${year}-${month + 1}.pdf`,
       headers: ['#', 'التاريخ', 'البيان', 'المرجع', 'مدين', 'دائن', 'الرصيد'],
@@ -145,11 +154,16 @@ export default function CompanyMonthlyReport() {
             ← الذمم والمالية
           </Link>
           <h1 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: '6px 0 2px' }}>
-            التقرير الشهري — {cashbox?.name ?? 'الصندوق العام'}
+            التقرير الشهري — {cashbox?.name ?? 'الصندوق'}
           </h1>
           <p style={{ fontSize: '13px', color: '#6b7280', margin: 0 }}>{monthLabel}</p>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+          <select className="form-select" value={selectedBoxId} onChange={(e) => setSelectedBoxId(e.target.value)} title="الصندوق">
+            {boxes.map((b) => (
+              <option key={b.id} value={b.id}>{b.name} ({b.currency_code})</option>
+            ))}
+          </select>
           <select className="form-select" value={month} onChange={(e) => setMonth(Number(e.target.value))}>
             {MONTH_AR.map((m, i) => (
               <option key={m} value={i}>

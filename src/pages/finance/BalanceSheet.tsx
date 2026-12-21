@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { httpClient } from '../../lib/api/httpClient';
 import { phase3FinanceGateway } from '../../lib/api/phase3FinanceGateway';
 import { phase15Gateway } from '../../lib/api/phase15Gateway';
 import { useToast } from '../../components/Toast';
@@ -6,6 +7,83 @@ import FinanceCurrencySelect from '../../components/finance/FinanceCurrencySelec
 import FinanceExportToolbar from '../../components/finance/FinanceExportToolbar';
 import { formatWesternNumber } from '../../lib/format/westernDigits';
 import { buildBalanceSheetPrintHtml } from '../../lib/export/financialStatementPrint';
+
+type GlAccount = {
+  id: string; account_code: string; account_name: string;
+  account_type: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
+  is_postable: boolean; closing: number;
+};
+
+/** قائمة مركز مالي من دليل الحسابات والقيود: الأصول = الخصوم + حقوق الملكية (+ صافي النتيجة). */
+function GlBalanceSheet({ dateTo }: { dateTo: string }) {
+  const { showToast } = useToast();
+  const [rows, setRows] = useState<GlAccount[] | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const q = new URLSearchParams();
+      if (dateTo) q.set('dateTo', dateTo);
+      const res = await httpClient.get<{ rows: GlAccount[] }>(`/finance/account-reports/balances?${q.toString()}`);
+      setRows(res.rows.filter((r) => r.is_postable));
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'تعذر تحميل أرصدة الحسابات', 'error');
+      setRows(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const sum = (type: GlAccount['account_type']) => (rows ?? []).filter((r) => r.account_type === type).reduce((t, r) => t + r.closing, 0);
+  const assets = sum('asset');
+  const liabilities = sum('liability');
+  const equity = sum('equity');
+  const netIncome = sum('revenue') - sum('expense');
+  const rightSide = liabilities + equity + netIncome;
+  const diff = Math.round((assets - rightSide) * 100) / 100;
+  const list = (type: GlAccount['account_type']) => (rows ?? []).filter((r) => r.account_type === type && Math.abs(r.closing) > 0.004);
+
+  const Block = ({ title, type }: { title: string; type: GlAccount['account_type'] }) => (
+    <div className="card overflow-auto">
+      <h3 className="font-bold mb-2">{title}</h3>
+      <table className="data-grid text-sm">
+        <thead><tr><th>الحساب</th><th className="text-left">الرصيد</th></tr></thead>
+        <tbody>
+          {list(type).map((r) => (
+            <tr key={r.id}><td>{r.account_code} — {r.account_name}</td><td className="text-left">{formatWesternNumber(r.closing)}</td></tr>
+          ))}
+        </tbody>
+        <tfoot><tr><td>الإجمالي</td><td className="text-left">{formatWesternNumber(sum(type))}</td></tr></tfoot>
+      </table>
+    </div>
+  );
+
+  return (
+    <div className="card p-3 flex flex-col gap-3">
+      <div className="flex items-center gap-3 flex-wrap">
+        <h3 className="font-bold">المركز المالي من دليل الحسابات (كل الحسابات)</h3>
+        <button type="button" className="toolbar-btn primary" onClick={() => void load()}>{loading ? 'جاري التحميل...' : 'عرض'}</button>
+        <span className="text-xs text-gray-500">يستخدم تاريخ «إلى» أعلاه إن وُجد.</span>
+      </div>
+      {rows && (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="stat-card"><div className="stat-value">{formatWesternNumber(assets)}</div><div className="stat-label">الأصول</div></div>
+            <div className="stat-card"><div className="stat-value">{formatWesternNumber(liabilities)}</div><div className="stat-label">الخصوم</div></div>
+            <div className="stat-card"><div className="stat-value">{formatWesternNumber(equity + netIncome)}</div><div className="stat-label">حقوق الملكية (+ صافي النتيجة {formatWesternNumber(netIncome)})</div></div>
+            <div className="stat-card"><div className="stat-value">{Math.abs(diff) < 0.02 ? 'متوازنة ✓' : `فارق ${formatWesternNumber(diff)}`}</div><div className="stat-label">الأصول = الخصوم + حقوق الملكية</div></div>
+          </div>
+          <div className="grid md:grid-cols-3 gap-3">
+            <Block title="الأصول" type="asset" />
+            <Block title="الخصوم" type="liability" />
+            <Block title="حقوق الملكية" type="equity" />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 export default function BalanceSheet() {
   const { showToast } = useToast();
@@ -87,6 +165,8 @@ export default function BalanceSheet() {
           <div className="stat-card"><div className="stat-value">{summary.balanced ? 'متوازن' : 'فارق'}</div><div className="stat-label">التوازن</div></div>
         </div>
       )}
+
+      <GlBalanceSheet dateTo={filters.dateTo} />
 
       <div className="grid md:grid-cols-3 gap-3 flex-1 min-h-0">
         {sections.map((section: any) => (

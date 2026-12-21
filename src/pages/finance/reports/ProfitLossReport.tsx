@@ -29,6 +29,9 @@ export default function ProfitLossReport() {
   const [loading, setLoading] = useState(false);
   const [hasAppliedFilters, setHasAppliedFilters] = useState(false);
   const initialLoad = useRef(false);
+  // ملخص كل محافظة/فرع على حدة (يُعرض عند اختيار «كل الفروع»).
+  const [perBranch, setPerBranch] = useState<Array<{ id: string; name: string; summary: ProfitLossReport['summary'] | null }>>([]);
+  const [perBranchLoading, setPerBranchLoading] = useState(false);
 
   useEffect(() => {
     phase15Gateway.branches.getAll().then((rows) => {
@@ -62,6 +65,25 @@ export default function ProfitLossReport() {
       setLoading(false);
     }
   }, [branchId, currencyCode, dateFrom, dateTo, showToast]);
+
+  useEffect(() => {
+    if (!hasAppliedFilters || branchId || !branches.length) { setPerBranch([]); return; }
+    let cancelled = false;
+    setPerBranchLoading(true);
+    const fromAt = new Date(`${dateFrom}T00:00:00Z`).toISOString();
+    const toAt = new Date(`${dateTo}T23:59:59Z`).toISOString();
+    void Promise.all(
+      branches.map((b) =>
+        phase3FinanceGateway.profitLoss
+          .getReport({ fromAt, toAt, branchId: b.id, currencyCode: (currencyCode || undefined) as CurrencyCode | undefined })
+          .then((r) => ({ id: b.id, name: b.name, summary: r.summary }))
+          .catch(() => ({ id: b.id, name: b.name, summary: null })),
+      ),
+    ).then((rows) => { if (!cancelled) setPerBranch(rows); })
+      .finally(() => { if (!cancelled) setPerBranchLoading(false); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report, branches]);
 
   useEffect(() => {
     if (initialLoad.current) return;
@@ -170,6 +192,35 @@ export default function ProfitLossReport() {
               <Link className="toolbar-btn text-xs" to="/finance/general-ledger">دفتر الأستاذ</Link>
             </div>
           </div>
+
+          {!branchId && (perBranchLoading || perBranch.length > 0) ? (
+            <section className="card overflow-auto">
+              <div className="card-header">كل محافظة/فرع على حدة</div>
+              {perBranchLoading ? <p className="p-4 text-gray-500 text-sm">جاري تحميل الفروع…</p> : (
+                <table className="data-grid text-sm">
+                  <thead>
+                    <tr><th>الفرع</th><th>الإيرادات</th><th>التكاليف المباشرة</th><th>مجمل الربح</th><th>المصاريف</th><th>صافي الربح</th></tr>
+                  </thead>
+                  <tbody>
+                    {perBranch.map((b) => (
+                      <tr key={b.id}>
+                        <td>{b.name}</td>
+                        {b.summary ? (
+                          <>
+                            <td>{formatCurrency(b.summary.totalRevenue, currency)}</td>
+                            <td>{formatCurrency(b.summary.totalDirectCosts, currency)}</td>
+                            <td>{formatCurrency(b.summary.grossProfit, currency)}</td>
+                            <td>{formatCurrency(b.summary.totalOperatingExpenses, currency)}</td>
+                            <td><b>{formatCurrency(b.summary.netProfit, currency)}</b></td>
+                          </>
+                        ) : <td colSpan={5} className="text-gray-500">تعذر التحميل</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
+          ) : null}
 
           {report.sections.map((section) => (
             <section key={section.id} className="card overflow-auto">

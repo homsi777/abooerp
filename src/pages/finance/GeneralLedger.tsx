@@ -13,6 +13,7 @@ import {
 } from '../../lib/finance/financeArabicLabels';
 import { formatWesternDateTime, formatWesternNumber } from '../../lib/format/westernDigits';
 import { buildDebitCreditPrintHtml } from '../../lib/export/financialStatementPrint';
+import AccountBalances from './AccountBalances';
 
 type Row = {
   partyType: string;
@@ -29,7 +30,7 @@ type Row = {
   movementCount: number;
 };
 
-export default function GeneralLedger() {
+function PartiesLedger() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -277,6 +278,20 @@ export default function GeneralLedger() {
           </tfoot>
         </table>
       </div>
+    </div>
+  );
+}
+
+/** دفتر الأستاذ: تبويب لكل الحسابات (دليل الحسابات) وتبويب لذمم الأطراف. */
+export default function GeneralLedger() {
+  const [tab, setTab] = useState<'accounts' | 'parties'>(() => (new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('partyType') || new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('branchId') ? 'parties' : 'accounts'));
+  return (
+    <div className="h-full flex flex-col gap-3">
+      <div className="flex gap-2">
+        <button type="button" className={`toolbar-btn ${tab === 'accounts' ? 'primary' : ''}`} onClick={() => setTab('accounts')}>كل الحسابات</button>
+        <button type="button" className={`toolbar-btn ${tab === 'parties' ? 'primary' : ''}`} onClick={() => setTab('parties')}>ذمم العملاء والوكلاء</button>
+      </div>
+      {tab === 'accounts' ? <AccountBalances /> : <PartiesLedger />}
     </div>
   );
 }
