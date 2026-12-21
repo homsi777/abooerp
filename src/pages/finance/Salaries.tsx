@@ -25,6 +25,7 @@ interface Employee {
   currency: string;
   salary_type?: 'monthly' | 'weekly';
   hire_date: string | null;
+  created_at?: string | null;
   phone: string | null;
   notes: string | null;
   is_active: boolean;
@@ -127,6 +128,16 @@ function thursdaysThisMonthUpToToday(year: number, month: number): string[] {
     cursor.setDate(cursor.getDate() + 1);
   }
   return dates;
+}
+
+/**
+ * أسابيع العامل المستحقة فقط: لا يُحتسب أي خميس يسبق تاريخ تعيينه
+ * (وبلا تاريخ تعيين يُعتمد تاريخ إنشائه في النظام) — فلا تظهر له رواتب أسابيع لم يعمل فيها.
+ */
+function weeksDueForEmployee(employee: Employee, weekDates: string[]): string[] {
+  const start = (employee.hire_date || employee.created_at || '').split('T')[0];
+  if (!start) return weekDates;
+  return weekDates.filter((d) => d >= start);
 }
 
 type EmpForm = {
@@ -344,12 +355,12 @@ export default function FinanceSalaries() {
 
   const currentRecordFor = (employee: Employee): SalaryRecord | null =>
     employee.salary_type === 'weekly'
-      ? recordForPayDate(employee.id, weekDatesThisMonth[weekDatesThisMonth.length - 1] ?? startOfMonthIso(periodYear, periodMonth))
+      ? recordForPayDate(employee.id, weeksDueForEmployee(employee, weekDatesThisMonth).slice(-1)[0] ?? startOfMonthIso(periodYear, periodMonth))
       : recordForPayDate(employee.id, startOfMonthIso(periodYear, periodMonth));
 
   /** عدد أسابيع الشهر (حتى اليوم) التي دُفعت فعلياً — للراتب الأسبوعي فقط. */
-  const weeksPaidCountFor = (employeeId: string): number =>
-    weekDatesThisMonth.filter((d) => recordForPayDate(employeeId, d)?.payment_status === 'paid').length;
+  const weeksPaidCountFor = (employee: Employee): number =>
+    weeksDueForEmployee(employee, weekDatesThisMonth).filter((d) => recordForPayDate(employee.id, d)?.payment_status === 'paid').length;
 
   const lastPaidRecordFor = (employeeId: string): SalaryRecord | null => {
     const paid = allSalaries.filter((s) => s.employee_id === employeeId && s.payment_status === 'paid');
@@ -478,8 +489,8 @@ export default function FinanceSalaries() {
                   const current = currentRecordFor(e);
                   const paidThisMonth = current?.payment_status === 'paid';
                   const canPrint = paidThisMonth || !!lastPaidRecordFor(e.id);
-                  const weeksPaid = isWeekly ? weeksPaidCountFor(e.id) : 0;
-                  const weeksExpected = isWeekly ? weekDatesThisMonth.length : 0;
+                  const weeksPaid = isWeekly ? weeksPaidCountFor(e) : 0;
+                  const weeksExpected = isWeekly ? weeksDueForEmployee(e, weekDatesThisMonth).length : 0;
                   const weeksBehind = isWeekly && weeksPaid < weeksExpected;
                   return (
                     <tr key={e.id} style={{ borderBottom: '1px solid #e5e7eb', opacity: e.is_active ? 1 : 0.55 }}>
@@ -686,7 +697,7 @@ export default function FinanceSalaries() {
       {weeklyPayEmployee && (
         <WeeklySalaryPayModal
           employee={weeklyPayEmployee}
-          weekDates={weekDatesThisMonth}
+          weekDates={weeksDueForEmployee(weeklyPayEmployee, weekDatesThisMonth)}
           cashboxes={cashboxes}
           periodYear={periodYear}
           periodMonth={periodMonth}
@@ -789,8 +800,9 @@ function SalaryPayPanel({
   // لو لم يوجد صندوق بنفس العملة المستهدَفة (حالة إعداد غير مكتملة)، نعرض كل
   // الصناديق النشطة بدل تفريغ القائمة بالكامل — الخادم يرفض أي عدم تطابق
   // عملة فعلي عند الدفع، فلا خطر محاسبي من عرضها جميعاً هنا.
-  const eligibleCashboxes = sameCurrencyCashboxes.length > 0 ? sameCurrencyCashboxes : activeCashboxes;
-  const currencyMismatchFallback = sameCurrencyCashboxes.length === 0 && activeCashboxes.length > 0;
+  // الراتب يُدفع من صندوق بنفس عملته فقط — لا بديل بعملة أخرى.
+  const eligibleCashboxes = sameCurrencyCashboxes;
+  const currencyMismatchFallback = false;
   const totalOpenAdvancesUsd = openAdvances.reduce((sum, a) => sum + Number(a.outstanding_usd_equivalent ?? 0), 0);
   const totalSelectedAdvancesUsd = openAdvances
     .filter((a) => selectedAdvanceIds.has(a.id))
@@ -910,7 +922,7 @@ function SalaryPayPanel({
             {eligibleCashboxes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           {eligibleCashboxes.length === 0 && (
-            <p style={{ color: '#dc2626', fontSize: '12.5px', marginTop: '4px' }}>لا يوجد أي صندوق نشط في النظام حالياً.</p>
+            <p style={{ color: '#dc2626', fontSize: '12.5px', marginTop: '4px' }}>لا يوجد صندوق نشط بعملة {targetCurrency} — أنشئي صندوقاً بهذه العملة أولاً.</p>
           )}
           {currencyMismatchFallback && (
             <p style={{ color: 'var(--breeze-warn)', fontSize: '12.5px', marginTop: '4px' }}>
@@ -1060,8 +1072,8 @@ function WeeklySalaryPayModal({
   const activeCashboxes = cashboxes.filter((c) => c.is_active);
   const targetCurrency = payInUsd ? 'USD' : employee.currency?.trim().toUpperCase();
   const sameCurrencyCashboxes = activeCashboxes.filter((c) => c.currency_code?.trim().toUpperCase() === targetCurrency);
-  const eligibleCashboxes = sameCurrencyCashboxes.length > 0 ? sameCurrencyCashboxes : activeCashboxes;
-  const currencyMismatchFallback = sameCurrencyCashboxes.length === 0 && activeCashboxes.length > 0;
+  const eligibleCashboxes = sameCurrencyCashboxes;
+  const currencyMismatchFallback = false;
   const totalOpenAdvancesUsd = openAdvances.reduce((sum, a) => sum + Number(a.outstanding_usd_equivalent ?? 0), 0);
   const totalSelectedAdvancesUsd = openAdvances
     .filter((a) => selectedAdvanceIds.has(a.id))
