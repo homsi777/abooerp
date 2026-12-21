@@ -604,6 +604,154 @@ export function createFinanceRouter(service: FinanceService) {
   );
 
   router.get(
+    '/finance/aging-report',
+    requireAnyPermissions(['finance.read', 'finance.view', 'finance.write']),
+    asyncHandler(async (req, res) => {
+      const partyTypeFilter = String(req.query.partyType ?? 'all');
+      const asOf = typeof req.query.asOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.asOf)
+        ? req.query.asOf
+        : new Date().toISOString().slice(0, 10);
+      const search = String(req.query.search ?? '').trim().toLowerCase();
+
+      const allowedTypes = partyTypeFilter === 'agent'
+        ? ['agent']
+        : partyTypeFilter === 'customer'
+          ? ['customer']
+          : ['agent', 'customer'];
+
+      const [movRes, agRes, cuRes] = await Promise.all([
+        pool.query(
+          `select party_type, party_id,
+                  (coalesce(posted_at, created_at) at time zone 'Asia/Damascus')::date::text as dt,
+                  direction, movement_type,
+                  coalesce(base_amount_usd, 0)::float8 as amount_usd
+             from party_financial_movements
+            where party_type = any($1::text[])
+              and party_id is not null
+              and is_reversal = false
+              and (coalesce(posted_at, created_at) at time zone 'Asia/Damascus')::date <= $2::date
+            order by party_type, party_id, coalesce(posted_at, created_at) asc`,
+          [allowedTypes, asOf],
+        ),
+        pool.query(`select id, name, code from agents`),
+        pool.query(`select id, name, phone from customers`),
+      ]);
+
+      const agentMap = new Map<string, { name: string; code?: string }>();
+      for (const r of agRes.rows) agentMap.set(r.id, { name: r.name, code: r.code });
+      const custMap = new Map<string, { name: string; phone?: string }>();
+      for (const r of cuRes.rows) custMap.set(r.id, { name: r.name, phone: r.phone });
+
+      const asOfMs = new Date(`${asOf}T00:00:00Z`).getTime();
+      const dayMs = 86400000;
+
+      type PartyBucket = {
+        partyType: 'agent' | 'customer';
+        partyId: string;
+        debits: Array<{ dt: string; amount: number }>;
+        totalCredit: number;
+        lastPaymentDate: string | null;
+      };
+      const grouped = new Map<string, PartyBucket>();
+
+      for (const r of movRes.rows) {
+        const key = `${r.party_type}:${r.party_id}`;
+        let g = grouped.get(key);
+        if (!g) {
+          g = { partyType: r.party_type, partyId: r.party_id, debits: [], totalCredit: 0, lastPaymentDate: null };
+          grouped.set(key, g);
+        }
+        const amt = Number(r.amount_usd ?? 0);
+        if (amt <= 0) continue;
+        if (r.direction === 'debit' || r.direction === 'inflow') {
+          g.debits.push({ dt: r.dt, amount: amt });
+        } else {
+          g.totalCredit += amt;
+          if (r.movement_type === 'voucher_receipt') {
+            if (!g.lastPaymentDate || r.dt > g.lastPaymentDate) g.lastPaymentDate = r.dt;
+          }
+        }
+      }
+
+      const rows: Array<{
+        partyType: 'agent' | 'customer';
+        partyId: string;
+        partyName: string;
+        partyCode: string | null;
+        netBalance: number;
+        b0_7: number;
+        b8_30: number;
+        b31_60: number;
+        b60Plus: number;
+        overdue30Plus: number;
+        lastPaymentDate: string | null;
+      }> = [];
+
+      for (const g of grouped.values()) {
+        let creditLeft = g.totalCredit;
+        let b0_7 = 0;
+        let b8_30 = 0;
+        let b31_60 = 0;
+        let b60Plus = 0;
+
+        for (const d of g.debits) {
+          if (creditLeft >= d.amount) {
+            creditLeft -= d.amount;
+            continue;
+          }
+          const unpaid = d.amount - creditLeft;
+          creditLeft = 0;
+          const ageDays = Math.max(0, Math.floor((asOfMs - new Date(`${d.dt}T00:00:00Z`).getTime()) / dayMs));
+          if (ageDays <= 7) b0_7 += unpaid;
+          else if (ageDays <= 30) b8_30 += unpaid;
+          else if (ageDays <= 60) b31_60 += unpaid;
+          else b60Plus += unpaid;
+        }
+
+        const net = Math.round((b0_7 + b8_30 + b31_60 + b60Plus) * 100) / 100;
+        if (net < 0.01) continue;
+
+        const info = g.partyType === 'agent' ? agentMap.get(g.partyId) : custMap.get(g.partyId);
+        const partyName = info?.name ?? g.partyId.slice(0, 8);
+        const partyCode = g.partyType === 'agent' ? (agentMap.get(g.partyId)?.code ?? null) : (custMap.get(g.partyId)?.phone ?? null);
+        if (search && !partyName.toLowerCase().includes(search) && !(partyCode ?? '').toLowerCase().includes(search)) {
+          continue;
+        }
+
+        rows.push({
+          partyType: g.partyType,
+          partyId: g.partyId,
+          partyName,
+          partyCode,
+          netBalance: net,
+          b0_7: Math.round(b0_7 * 100) / 100,
+          b8_30: Math.round(b8_30 * 100) / 100,
+          b31_60: Math.round(b31_60 * 100) / 100,
+          b60Plus: Math.round(b60Plus * 100) / 100,
+          overdue30Plus: Math.round((b31_60 + b60Plus) * 100) / 100,
+          lastPaymentDate: g.lastPaymentDate,
+        });
+      }
+
+      rows.sort((a, b) => (b.overdue30Plus - a.overdue30Plus) || (b.netBalance - a.netBalance));
+
+      const summary = rows.reduce(
+        (acc, r) => ({
+          totalReceivables: Math.round((acc.totalReceivables + r.netBalance) * 100) / 100,
+          b0_7: Math.round((acc.b0_7 + r.b0_7) * 100) / 100,
+          b8_30: Math.round((acc.b8_30 + r.b8_30) * 100) / 100,
+          b31_60: Math.round((acc.b31_60 + r.b31_60) * 100) / 100,
+          b60Plus: Math.round((acc.b60Plus + r.b60Plus) * 100) / 100,
+          overdue30PlusCount: acc.overdue30PlusCount + (r.overdue30Plus > 0.01 ? 1 : 0),
+        }),
+        { totalReceivables: 0, b0_7: 0, b8_30: 0, b31_60: 0, b60Plus: 0, overdue30PlusCount: 0 },
+      );
+
+      res.json({ success: true, data: { asOf, summary, rows } });
+    }),
+  );
+
+  router.get(
     '/finance/health-alerts',
     requireAnyPermissions(['finance.read', 'finance.view', 'finance.write']),
     asyncHandler(async (req, res) => {

@@ -39,6 +39,7 @@ const GROUPS: FinanceGroup[] = [
     cards: [
       { icon: '🖨️', label: 'كشف — مركز الكشوف', path: '/finance/statements', permission: 'finance.read', built: true },
       { icon: '🤝', label: 'مطابقة ثنائية', path: '/finance/bilateral-reconciliation', permission: 'finance.read', built: true },
+      { icon: '⏳', label: 'أعمار الذمم والمتأخرين', path: '/finance/aging-report', permission: 'finance.read', built: true },
       { icon: '💸', label: 'المصاريف', path: '/finance/expenses', permission: 'finance.read', built: true },
       { icon: '🧑‍💼', label: 'الرواتب والسلف', path: '/finance/salaries', permission: 'finance.read', built: true },
     ],
