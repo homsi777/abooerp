@@ -80,6 +80,7 @@ const voucherBaseSchema = z.object({
   createdByUserId: z.string().uuid().optional(),
   createdAt: z.string().datetime({ offset: true }).optional(),
   expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
+  expenseAccountId: z.string().uuid().optional().nullable(),
 });
 
 const cashboxCreateSchema = z.object({

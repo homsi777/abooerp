@@ -31,7 +31,9 @@ export interface ReceiptVoucherInput {
   cashboxId?: string;
 }
 
-export interface PaymentVoucherInput extends ReceiptVoucherInput {}
+export interface PaymentVoucherInput extends ReceiptVoucherInput {
+  expenseAccountId?: string | null;
+}
 
 export interface CashboxInput {
   companyId: string;
@@ -2358,13 +2360,13 @@ export class FinanceRepository {
       insert into payment_vouchers(
         voucher_no, branch_id, agent_id, shipment_id, delivery_id, customer_id, sender_receiver_id,
         related_entity_type, related_entity_id, status, notes, original_amount, original_currency,
-        exchange_rate_to_usd, base_amount_usd, created_by_user_id, company_id, cashbox_id, created_at
+        exchange_rate_to_usd, base_amount_usd, created_by_user_id, company_id, cashbox_id, created_at, expense_account_id
       ) values(
         $1,$2,$3,$4,$5,$6,$7,
         $8,$9,$10,$11,$12,$13,
         $14,$15,$16,
         coalesce($17, (select id from companies where is_active = true order by created_at limit 1)),
-        $18, coalesce($19::timestamptz, now())
+        $18, coalesce($19::timestamptz, now()), $20
       )
       returning *
       `,
@@ -2388,6 +2390,7 @@ export class FinanceRepository {
         input.companyId ?? null,
         input.cashboxId ?? null,
         input.createdAt ?? null,
+        input.expenseAccountId ?? null,
       ],
     );
     const voucher = created.rows[0];
