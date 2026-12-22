@@ -2736,10 +2736,10 @@ export class FinanceRepository {
         if (depth >= 6) throw new HttpError(400, 'الحد الأقصى لعمق شجرة الحسابات هو 6 مستويات.');
 
         if (parent.is_postable) {
-          if (await this.hasJournalLines(client, parent.id)) {
-            throw new HttpError(409, 'لا يمكن إضافة حساب فرعي تحت حساب عليه قيود.');
+          const hasLines = await this.hasJournalLines(client, parent.id);
+          if (!hasLines) {
+            await client.query(`update chart_of_accounts set is_postable = false, updated_at = now() where id = $1::uuid`, [parent.id]);
           }
-          await client.query(`update chart_of_accounts set is_postable = false, updated_at = now() where id = $1::uuid`, [parent.id]);
         }
       }
 

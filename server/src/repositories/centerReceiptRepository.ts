@@ -121,10 +121,7 @@ export class CenterReceiptRepository {
       values.push(scope.companyId);
       conditions.push(`s.company_id = $${values.length}::uuid`);
     }
-    if (scope?.branchId) {
-      values.push(scope.branchId);
-      conditions.push(`s.branch_id = $${values.length}::uuid`);
-    }
+    // Provincial receiving shows shipments from all branches (e.g. Aleppo, Damascus) heading to governorates.
     if (scope?.agentId) {
       values.push(scope.agentId);
       conditions.push(`s.agent_id = $${values.length}::uuid`);
