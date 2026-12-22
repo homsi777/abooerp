@@ -54,6 +54,14 @@ const COLUMNS: Array<{ key: ColumnKey; label: string }> = [
 ];
 
 function ColumnTotalCard({ label, value }: { label: string; value: string }) {
+  const displayTotals = useMemo(() => {
+    const acc: Record<string, number> = {};
+    for (const col of COLUMNS) {
+      acc[col.key] = filteredRows.reduce((s, r) => s + Number((r as any)[col.key] ?? 0), 0);
+    }
+    return acc;
+  }, [filteredRows]);
+
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-center min-w-[7.5rem]">
       <div className="text-[11px] text-slate-500 leading-tight">{label}</div>
@@ -256,7 +264,7 @@ export default function MonthlyInventoryReportPage() {
                     <div className="flex justify-center pb-2">
                       <ColumnTotalCard
                         label={`مجموع ${column.label}`}
-                        value={`$${fmtMoney(report.totals[column.key])}`}
+                        value={`$${fmtMoney(displayTotals[column.key])}`}
                       />
                     </div>
                   </th>
@@ -314,7 +322,7 @@ export default function MonthlyInventoryReportPage() {
                   <td>الإجمالي</td>
                   {COLUMNS.map((column) => (
                     <td key={column.key} className="text-center tabular-nums">
-                      ${fmtMoney(report.totals[column.key])}
+                      ${fmtMoney(displayTotals[column.key])}
                     </td>
                   ))}
                 </tr>

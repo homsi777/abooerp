@@ -63,7 +63,7 @@ export default function AccountLedger() {
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
   const [accountId, setAccountId] = useState(params.get('accountId') ?? '');
   const [dateFrom, setDateFrom] = useState(params.get('dateFrom') ?? '');
-  const [dateTo, setDateTo] = useState(params.get('dateTo') ?? '');
+  const [dateTo, setDateTo] = useState(params.get('dateTo') ?? new Date().toISOString().slice(0, 10));
   const [data, setData] = useState<LedgerPayload | null>(null);
   const [loading, setLoading] = useState(false);
 
