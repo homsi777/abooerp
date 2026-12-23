@@ -15,6 +15,26 @@ export default function TrialBalance() {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<any>(null);
+  const [previewCashbox, setPreviewCashbox] = useState<{ id: string; name: string } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewRows, setPreviewRows] = useState<any[]>([]);
+
+  const openCashboxPreview = async (cashboxId: string, name: string) => {
+    setPreviewCashbox({ id: cashboxId, name });
+    setPreviewLoading(true);
+    try {
+      const stmt = await phase3FinanceGateway.cashbox.getStatement(cashboxId, {
+        dateFrom: filters.dateFrom ? `${filters.dateFrom}T00:00:00.000Z` : undefined,
+        dateTo: filters.dateTo ? `${filters.dateTo}T23:59:59.999Z` : undefined,
+      });
+      setPreviewRows(stmt?.transactions ?? []);
+    } catch {
+      showToast('تعذر تحميل حركات الصندوق', 'error');
+      setPreviewRows([]);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
   const [branches, setBranches] = useState<Array<{ id: number; name: string }>>([]);
   const [filters, setFilters] = useState({
     dateFrom: '',
@@ -104,9 +124,16 @@ export default function TrialBalance() {
           </thead>
           <tbody>
             {rows.map((row: any) => (
-              <tr key={row.accountCode}>
+              <tr
+                key={row.accountCode}
+                className={row.cashboxId ? 'cursor-pointer hover:bg-blue-50/70' : ''}
+                onClick={() => row.cashboxId && void openCashboxPreview(row.cashboxId, row.accountName)}
+                title={row.cashboxId ? 'اضغط لمعاينة السندات المقبوضة والمدفوعة لهذا الصندوق' : undefined}
+              >
                 <td>{financeAccountCodeLabel(row.accountCode)}</td>
-                <td>{row.accountName}</td>
+                <td className={row.cashboxId ? 'text-blue-700 font-semibold underline decoration-dotted' : ''}>
+                  {row.accountName}
+                </td>
                 <td>{financeAccountSectionLabel(row.section)}</td>
                 <td className="text-left">{formatWesternNumber(row.debit)}</td>
                 <td className="text-left">{formatWesternNumber(row.credit)}</td>
@@ -127,6 +154,46 @@ export default function TrialBalance() {
           )}
         </table>
       </div>
+
+      {previewCashbox && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setPreviewCashbox(null)}>
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[85vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between p-4 border-b">
+              <h3 className="font-bold text-lg">معاينة سندات وحركات: {previewCashbox.name}</h3>
+              <button type="button" onClick={() => setPreviewCashbox(null)} className="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
+            </div>
+            <div className="p-4">
+              {previewLoading ? (
+                <p className="text-center text-gray-500 py-6">جاري تحميل الحركات...</p>
+              ) : previewRows.length === 0 ? (
+                <p className="text-center text-gray-500 py-6">لا توجد سندات مقبوضة أو مدفوعة في هذه الفترة.</p>
+              ) : (
+                <table className="data-grid text-xs">
+                  <thead>
+                    <tr>
+                      <th>التاريخ</th><th>النوع</th><th>رقم السند</th><th>المبلغ</th><th>العملة</th><th>البيان</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {previewRows.map((tx: any) => (
+                      <tr key={tx.id}>
+                        <td>{String(tx.created_at ?? '').slice(0, 10)}</td>
+                        <td className={tx.transaction_type === 'inflow' ? 'text-green-700 font-bold' : 'text-red-700 font-bold'}>
+                          {tx.transaction_type === 'inflow' ? 'قبض (وارد)' : 'دفع (صادر)'}
+                        </td>
+                        <td className="font-mono">{tx.voucher_no ?? tx.source_voucher_type ?? '—'}</td>
+                        <td className="text-left font-semibold">{formatWesternNumber(tx.original_amount)}</td>
+                        <td>{tx.original_currency}</td>
+                        <td>{tx.notes ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

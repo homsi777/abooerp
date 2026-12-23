@@ -24,6 +24,7 @@ export type TrialBalanceRow = {
   credit: number;
   netDebit: number;
   currencyCode: string;
+  cashboxId?: string;
 };
 
 export type BalanceSheetSection = {
@@ -73,7 +74,7 @@ export class AccountingReportsService {
     }
     const cashboxes = await pool.query(
       `
-      select cb.code, cb.name, coalesce(cb.current_balance, 0)::numeric as balance
+      select cb.id, cb.code, cb.name, coalesce(cb.current_balance, 0)::numeric as balance
       from cashboxes cb
       where ${cashboxConditions.join(' and ')}
       order by cb.code
