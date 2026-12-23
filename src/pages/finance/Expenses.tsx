@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Printer } from 'lucide-react';
 import { convertToUsd, formatCurrency, getExchangeRatesToUsd, type CurrencyCode } from '../../lib/currency/currency';
 import { phase3FinanceGateway, type BackendCashboxRecord } from '../../lib/api/phase3FinanceGateway';
+import { httpClient } from '../../lib/api/httpClient';
 import type { PaymentVoucher } from '../../types';
 import { useToast } from '../../components/Toast';
 import { downloadCsv } from '../../lib/export/csvDownload';
@@ -73,7 +74,7 @@ export default function FinanceExpenses() {
       const [list, cashboxRows, coaRows] = await Promise.all([
         phase3FinanceGateway.paymentVouchers.getAll(),
         phase3FinanceGateway.cashbox.listMaster({ isActive: 'true' }),
-        phase3FinanceGateway.accounting.listChartOfAccounts().catch(() => []),
+        httpClient.get<any[]>('/chart-of-accounts').catch(() => []),
       ]);
       setVouchers(list);
       setCashboxes(cashboxRows);
