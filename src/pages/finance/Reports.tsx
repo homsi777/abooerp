@@ -10,6 +10,38 @@ import { exportPdfTable } from '../../lib/export/pdfExport';
 
 const LEDGER_PAGE = 200;
 
+
+const MOVEMENT_TYPE_AR: Record<string, string> = {
+  sender_collection_trust: 'أمانة تحصيل مرسل',
+  shipment_shipping_fee: 'أجور شحن',
+  shipment_charge: 'أجور شحن',
+  shipment_transfer_service_fee: 'أجور حوالة',
+  shipment_hawala_trust: 'أمانة حوالة',
+  transfer_principal_paid: 'تسليم أصل حوالة',
+  transfer_principal_collected: 'تحصيل أصل حوالة',
+  transfer_service_fee_collected: 'أجور حوالة',
+  transfer_agent_commission: 'عمولة وكيل حوالة',
+  voucher_receipt: 'سند قبض',
+  voucher_payment: 'سند دفع',
+  shipment_discount: 'حسم / تعويض شحنة',
+  cashbox_transfer: 'مناقلة بين الصناديق',
+};
+
+const PARTY_TYPE_AR: Record<string, string> = {
+  agent: 'وكيل',
+  customer: 'عميل',
+  sender_receiver: 'مرسل / مستلم',
+  supplier: 'مورد',
+  employee: 'موظف',
+  driver: 'سائق',
+};
+
+function directionAr(dir: string): string {
+  if (dir === 'debit' || dir === 'inflow') return 'مدين';
+  if (dir === 'credit' || dir === 'outflow') return 'دائن';
+  return dir;
+}
+
 export default function FinanceReports() {
   const { showToast } = useToast();
   const [dateFrom, setDateFrom] = useState(
@@ -44,7 +76,7 @@ export default function FinanceReports() {
         party.partyId = accountPartyId.trim();
       }
 
-      const [pkg, snapshot, ledgerData, cur, cust, snd] = await Promise.all([
+      const [pkg, snapshot, ledgerData, cur, cust, snd, ags] = await Promise.all([
         phase3FinanceGateway.statements.getPackage({ fromAt, toAt, page: 1, pageSize: 25, ...party }),
         phase3FinanceGateway.statements.getAnalyticsSnapshot({ fromAt, toAt, topN: 8, ...party }),
         phase3FinanceGateway.statements.getLedger({
@@ -57,6 +89,7 @@ export default function FinanceReports() {
         phase3FinanceGateway.statements.getCurrencySummary({ fromAt, toAt, includeReversals: true, ...party }),
         phase15Gateway.customers.getAll(),
         phase15Gateway.sendersReceivers.getAll(),
+        phase15Gateway.agents.getAll().catch(() => []),
       ]);
       setSummary(pkg?.summary || null);
       setAnalytics(snapshot || null);
@@ -64,6 +97,7 @@ export default function FinanceReports() {
       setCurrencyRows(cur || []);
       setCustomersList(cust);
       setSendersList(snd);
+      setAgentsList(ags);
       setHasAppliedFilters(true);
     } catch {
       showToast('تعذر تحميل التقرير المالي', 'error');
@@ -77,6 +111,23 @@ export default function FinanceReports() {
     initialLoad.current = true;
     void loadReport();
   }, [loadReport]);
+
+
+  const resolvePartyName = (partyType: string, partyId?: string) => {
+    const typeLabel = PARTY_TYPE_AR[partyType] ?? partyType;
+    if (!partyId) return typeLabel;
+    if (partyType === 'agent') {
+      const a = agentsList.find((x: any) => String(x.id) === String(partyId));
+      if (a?.name) return `${a.name} (وكيل)`;
+    } else if (partyType === 'customer') {
+      const c = customersList.find((x: any) => String(x.id) === String(partyId));
+      if (c?.name) return `${c.name} (عميل)`;
+    } else if (partyType === 'sender_receiver') {
+      const s = sendersList.find((x: any) => String(x.id) === String(partyId));
+      if (s?.name) return `${s.name} (طرف)`;
+    }
+    return typeLabel;
+  };
 
   return (
     <div className="h-full flex flex-col min-h-0">
@@ -277,7 +328,7 @@ export default function FinanceReports() {
               <div className="space-y-1 text-sm">
                 {(analytics?.topParties || []).map((row: any) => (
                   <div key={`${row.party_type}-${row.party_id}`}>
-                    {row.party_type} · {formatCurrency(row.net_base_usd, 'USD')}
+                    {resolvePartyName(row.party_type, row.party_id)} · {formatCurrency(row.net_base_usd, 'USD')}
                   </div>
                 ))}
               </div>
@@ -347,9 +398,9 @@ export default function FinanceReports() {
                 {ledger.map((row: any) => (
                   <tr key={row.id}>
                     <td>{row.created_at.split('T')[0]}</td>
-                    <td>{row.party_type}</td>
-                    <td>{row.movement_type}</td>
-                    <td>{row.direction}</td>
+                    <td>{resolvePartyName(row.party_type, row.party_id)}</td>
+                    <td>{MOVEMENT_TYPE_AR[row.movement_type] ?? row.movement_type}</td>
+                    <td>{directionAr(row.direction)}</td>
                     <td>{formatCurrency(Number(row.original_amount), row.original_currency as CurrencyCode)}</td>
                     <td>{formatCurrency(Number(row.signed_base_amount_usd || row.base_amount_usd || 0), 'USD')}</td>
                   </tr>

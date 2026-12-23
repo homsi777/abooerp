@@ -420,6 +420,9 @@ export function createSalaryRouter(
       const body = advanceUpdateSchema.parse(req.body);
       const existing = await repository.getAdvanceById(String(req.params.id), companyId);
       if (!existing) throw new HttpError(404, 'Advance not found.');
+      if (Number((existing as any).deducted_amount ?? 0) > 0) {
+        throw new HttpError(409, 'لا يمكن حذف سلفة تم خصم جزء منها أو كاملها من راتب مدفوع.');
+      }
       if (body.repaidAmount !== undefined && existing.payout_voucher_id && Number(body.repaidAmount) !== Number(existing.repaid_amount)) {
         throw new HttpError(409, 'سلفة مصروفة من صندوق: سجّلي السداد النقدي من زر «سداد» أو بالخصم من الراتب، لا بتعديل المسدَّد يدوياً.');
       }

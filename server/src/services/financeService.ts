@@ -744,6 +744,7 @@ export class FinanceService {
     if (scope?.agentId && input.agentId && input.agentId !== scope.agentId) {
       throw new HttpError(403, 'Cannot create receipt voucher outside scoped agent.');
     }
+    await this.assertDateNotInClosedPeriod(input.companyId ?? fxContext?.companyId ?? scope?.companyId, input.createdAt, input.branchId ?? scope?.branchId);
 
     const exchangeRateToUsd = await this.resolveExchangeRateToUsd({
       originalCurrency: input.originalCurrency,
@@ -857,6 +858,7 @@ export class FinanceService {
     if (scope?.agentId && input.agentId && input.agentId !== scope.agentId) {
       throw new HttpError(403, 'Cannot create payment voucher outside scoped agent.');
     }
+    await this.assertDateNotInClosedPeriod(input.companyId ?? fxContext?.companyId ?? scope?.companyId, input.createdAt, input.branchId ?? scope?.branchId);
 
     const exchangeRateToUsd = await this.resolveExchangeRateToUsd({
       originalCurrency: input.originalCurrency,
@@ -1027,6 +1029,19 @@ export class FinanceService {
     return this.accountingReportsService.isDateInClosedPeriod(companyId, dateIso, branchId);
   }
 
+  private async assertDateNotInClosedPeriod(
+    companyId: string | undefined,
+    dateIso: string | undefined,
+    branchId?: string | null,
+  ) {
+    if (!companyId) return;
+    const effectiveDate = (dateIso || new Date().toISOString()).slice(0, 10);
+    const closed = await this.accountingReportsService.isDateInClosedPeriod(companyId, effectiveDate, branchId);
+    if (closed) {
+      throw new HttpError(409, `لا يمكن تنفيذ هذه الحركة لأن التاريخ (${effectiveDate}) يقع ضمن فترة محاسبية مغلقة.`);
+    }
+  }
+
   async getAgentSettlementPackage(companyId: string, agentId: string, options?: AccountingReportFilters & { currencyCode?: string }) {
     if (!this.agentRepository) throw new HttpError(500, 'Agent settlement is not configured.');
     const raw = await this.agentRepository.getAgentFinancialStatement(companyId, agentId, {
@@ -1193,6 +1208,7 @@ export class FinanceService {
     if (!scope?.companyId) {
       throw new HttpError(400, 'تعذر تحديد الشركة لإنشاء القيد.');
     }
+    await this.assertDateNotInClosedPeriod(scope.companyId, input.entryDate, input.branchId ?? scope.branchId);
     return this.repository.createJournalEntry({
       companyId: scope.companyId,
       branchId: input.branchId ?? scope.branchId ?? null,
@@ -1207,6 +1223,7 @@ export class FinanceService {
     if (!scope?.companyId) {
       throw new HttpError(400, 'تعذر تحديد الشركة لعكس القيد.');
     }
+    await this.assertDateNotInClosedPeriod(scope.companyId, new Date().toISOString().slice(0, 10), scope.branchId);
     return this.repository.reverseJournalEntry(id, scope.companyId, createdByUserId);
   }
 

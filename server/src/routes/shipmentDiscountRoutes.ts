@@ -23,6 +23,45 @@ function scopeFrom(req: any) {
   };
 }
 
+function normalizeDigits(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+async function findShipmentForDiscount(rawNo: string, companyId: string | null) {
+  const no = normalizeDigits(rawNo);
+  const params: unknown[] = [no];
+  const compCond = companyId ? `and s.company_id = $2::uuid` : ``;
+  if (companyId) params.push(companyId);
+
+  const res = await pool.query(
+    `select s.*, ag.name as agent_name
+       from shipments s
+       left join agents ag on ag.id = s.agent_id
+      where s.deleted_at is null
+        ${compCond}
+        and (
+          trim(s.shipment_no) = $1
+          or exists (
+            select 1 from daily_ledger_rows dlr
+             where dlr.posted_shipment_id = s.id and trim(dlr.receipt_no) = $1
+          )
+        )
+      order by s.created_at desc
+      limit 1`,
+    params,
+  );
+  if (res.rows[0]) return { shipment: res.rows[0], unpostedInLedger: false };
+
+  const dlrRes = await pool.query(
+    `select id from daily_ledger_rows where trim(receipt_no) = $1 limit 1`,
+    [no],
+  );
+  return { shipment: null, unpostedInLedger: Boolean(dlrRes.rowCount) };
+}
+
 const createDiscountSchema = z.object({
   shipmentNo: z.string().min(1),
   amountUsd: z.coerce.number().positive(),
@@ -38,11 +77,16 @@ export function createShipmentDiscountRouter(financeRepository: FinanceRepositor
     '/lookup',
     requirePermissions(READ_PERMISSIONS),
     asyncHandler(async (req, res) => {
-      const shipmentNo = String(req.query.shipmentNo ?? '').trim();
+      const shipmentNo = normalizeDigits(String(req.query.shipmentNo ?? ''));
       if (!shipmentNo) throw new HttpError(400, 'أدخل رقم إيصال الشحنة.');
 
-      const shipment = await shipmentRepository.getByShipmentNo(shipmentNo, scopeFrom(req));
-      if (!shipment) throw new HttpError(404, 'لا توجد شحنة بهذا رقم الإيصال.');
+      const { shipment, unpostedInLedger } = await findShipmentForDiscount(shipmentNo, companyIdFrom(req));
+      if (!shipment) {
+        if (unpostedInLedger) {
+          throw new HttpError(404, 'هذا الإيصال موجود في دفتر الشحن اليومي لكنه لم يُرحَّل كشحنة بعد — رحّل الدفتر أولاً.');
+        }
+        throw new HttpError(404, 'لا توجد شحنة بهذا رقم الإيصال.');
+      }
       if (!shipment.agent_id) throw new HttpError(400, 'هذه الشحنة غير مرتبطة بوكيل — لا يمكن تسجيل حسم عليها.');
 
       const amountOwedUsd = await financeRepository.getShipmentAgentNetUsd(shipment.id);

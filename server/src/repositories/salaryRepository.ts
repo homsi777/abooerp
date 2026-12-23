@@ -438,9 +438,7 @@ export class SalaryRepository {
       if (String(cb.currency_code).toUpperCase() !== cur) {
         throw new HttpError(400, 'عملة الصندوق لا تطابق عملة السلفة.');
       }
-      if (Number(cb.current_balance) < input.amount) {
-        throw new HttpError(400, `رصيد الصندوق غير كافٍ لصرف السلفة (الرصيد ${Number(cb.current_balance)}).`);
-      }
+      // Allow payout even if cashbox has historical negative balance (same as expenses/salaries).
       const emp = (await client.query(
         `select id, name, code from employees where id = $1::uuid and company_id = $2::uuid`,
         [input.employeeId, input.companyId],

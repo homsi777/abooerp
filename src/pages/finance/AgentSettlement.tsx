@@ -23,6 +23,7 @@ export default function AgentSettlement() {
   const [dateTo, setDateTo] = useState('');
   const [currencyCode, setCurrencyCode] = useState(searchParams.get('currencyCode') || 'USD');
   const [loading, setLoading] = useState(false);
+  const [postingComm, setPostingComm] = useState(false);
   const [data, setData] = useState<any>(null);
 
   useEffect(() => {
@@ -50,6 +51,30 @@ export default function AgentSettlement() {
       setData(null);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const postCommissionGl = async () => {
+    if (!agentId || !dateFrom || !dateTo) {
+      showToast('اختر الوكيل وتاريخ البداية والنهاية أولاً لترحيل قيد العمولة', 'error');
+      return;
+    }
+    setPostingComm(true);
+    try {
+      const res = await httpClient.post<{
+        alreadyPosted: boolean;
+        totalCommissionUsd: number;
+        shipmentCount: number;
+      }>(`/agents/${agentId}/post-commission-gl`, { fromDate: dateFrom, toDate: dateTo });
+      if (res.alreadyPosted) {
+        showToast(`قيد عمولة هذه الفترة مرحَّل مسبقاً ($${res.totalCommissionUsd})`, 'info');
+      } else {
+        showToast(`تم ترحيل قيد عمولة الوكيل بنجاح: $${res.totalCommissionUsd} (${res.shipmentCount} شحنة)`, 'success');
+      }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'تعذر ترحيل قيد العمولة', 'error');
+    } finally {
+      setPostingComm(false);
     }
   };
 
@@ -98,6 +123,15 @@ export default function AgentSettlement() {
           <option value="USD">USD</option><option value="SYP">SYP</option><option value="TRY">TRY</option>
         </select>
         <button type="button" className="toolbar-btn primary" onClick={() => void load()}>تطبيق</button>
+        <button
+          type="button"
+          className="toolbar-btn"
+          disabled={postingComm || !agentId || !dateFrom || !dateTo}
+          onClick={() => void postCommissionGl()}
+          title="ترحيل إجمالي عمولة الوكيل عن الفترة المحددة إلى دفتر الأستاذ (5200 / 1420)"
+        >
+          {postingComm ? 'جاري الترحيل...' : '📒 ترحيل قيد العمولة'}
+        </button>
         <FinanceExportToolbar
           disabled={loading || !data}
           csvFileName={`agent-settlement-${agentId}-${new Date().toISOString().split('T')[0]}.csv`}

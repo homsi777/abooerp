@@ -1136,6 +1136,7 @@ function WeeklySalaryPayModal({
     setPayingDate(date);
     try {
       await payWeek(date);
+      setSelectedAdvanceIds(new Set());
       await loadRecords();
       onChanged();
       showToast(`تم تسليم راتب أسبوع ${date}`, 'success');
@@ -1236,7 +1237,7 @@ function WeeklySalaryPayModal({
           <div className="breeze-section">
             <div className="breeze-section-head">
               <span>سلف الموظف المفتوحة</span>
-              <span className="breeze-section-hint">حدّدي السلف لخصمها من كل أسبوع يُسلَّم الآن</span>
+              <span className="breeze-section-hint">اختر السلفة لخصمها من الأسبوع المحدد الآن فقط (إذا كانت السلفة أكبر من الراتب يُرحَّل المتبقي للأسابيع القادمة)</span>
             </div>
             {openAdvances.map((a) => {
               const checked = selectedAdvanceIds.has(a.id);
@@ -1254,9 +1255,30 @@ function WeeklySalaryPayModal({
                 </div>
               );
             })}
-            <div className="breeze-selsum">
-              <span>سيُخصَم من كل أسبوع يُسلَّم الآن: <strong className="breeze-amt">{fmt(totalSelectedAdvancesUsd)}$</strong></span>
-              {selectedAdvanceIds.size === 0 && <span className="muted">لم تُحدَّد أي سلفة بعد</span>}
+            <div className="breeze-selsum" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              {(() => {
+                const weekGross = payInUsd ? convertedUsdAmount : Number(employee.basic_salary || 0);
+                const weekAvail = Math.max(0, weekGross - (Number(manualDeduction) || 0));
+                const deductThisWeek = Math.min(totalSelectedAdvancesUsd, weekAvail);
+                const netToHand = Math.max(0, weekAvail - deductThisWeek);
+                const advRemainingAfter = Math.max(0, totalSelectedAdvancesUsd - deductThisWeek);
+                return (
+                  <>
+                    <div>
+                      سيُخصَم من الأسبوع المحدد الآن: <strong className="breeze-amt">{fmt(deductThisWeek)}$</strong>
+                      {selectedAdvanceIds.size === 0 && <span className="muted"> (لم تُحدَّد أي سلفة)</span>}
+                    </div>
+                    <div>
+                      صافي الراتب المتبقي للتسليم هذا الأسبوع: <strong style={{ color: '#15803d' }}>{fmt(netToHand)} {payInUsd ? 'USD' : employee.currency}</strong>
+                    </div>
+                    {advRemainingAfter > 0.005 && (
+                      <div style={{ color: '#b45309', fontWeight: 600 }}>
+                        المتبقي من السلفة/الدين للأسابيع القادمة: {fmt(advRemainingAfter)}$
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
         )}

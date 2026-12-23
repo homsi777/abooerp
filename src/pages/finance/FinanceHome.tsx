@@ -1,5 +1,8 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthProvider';
+import { httpClient } from '../../lib/api/httpClient';
+import { formatWesternNumber } from '../../lib/format/westernDigits';
 
 interface FinanceCard {
   icon: string;
@@ -36,6 +39,7 @@ const GROUPS: FinanceGroup[] = [
     cards: [
       { icon: '🖨️', label: 'كشف — مركز الكشوف', path: '/finance/statements', permission: 'finance.read', built: true },
       { icon: '🤝', label: 'مطابقة ثنائية', path: '/finance/bilateral-reconciliation', permission: 'finance.read', built: true },
+      { icon: '⏳', label: 'أعمار الذمم والمتأخرين', path: '/finance/aging-report', permission: 'finance.read', built: true },
       { icon: '💸', label: 'المصاريف', path: '/finance/expenses', permission: 'finance.read', built: true },
       { icon: '🧑‍💼', label: 'الرواتب والسلف', path: '/finance/salaries', permission: 'finance.read', built: true },
     ],
@@ -102,8 +106,25 @@ function FinanceCardTile({ card }: { card: FinanceCard }) {
   );
 }
 
+interface FinanceHealthAlerts {
+  negativeCashboxes: Array<{ id: string; code: string; name: string; currency_code: string; current_balance: number }>;
+  glPostingFailuresCount: number;
+  openEmployeeAdvancesCount: number;
+  openEmployeeAdvancesTotalUsd: number;
+  openDriverAdvancesCount: number;
+  openDriverAdvancesTotalUsd: number;
+}
+
 export default function FinanceHome() {
   const { hasPermission } = useAuth();
+  const [alerts, setAlerts] = useState<FinanceHealthAlerts | null>(null);
+
+  useEffect(() => {
+    void httpClient
+      .get<FinanceHealthAlerts>('/finance/health-alerts')
+      .then(setAlerts)
+      .catch(() => setAlerts(null));
+  }, []);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', paddingBottom: '24px' }}>
@@ -115,6 +136,90 @@ export default function FinanceHome() {
           اختاري القسم من البطاقات أدناه
         </p>
       </div>
+
+      {alerts && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
+          <Link
+            to="/finance/cashboxes"
+            style={{
+              textDecoration: 'none',
+              background: alerts.negativeCashboxes.length > 0 ? '#fef2f2' : '#f0fdf4',
+              border: `1.5px solid ${alerts.negativeCashboxes.length > 0 ? '#fca5a5' : '#86efac'}`,
+              borderRadius: '10px',
+              padding: '12px 14px',
+              color: '#111827',
+            }}
+          >
+            <div style={{ fontSize: '12px', color: '#4b5563', fontWeight: 600 }}>صناديق برصيد سالب</div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: alerts.negativeCashboxes.length > 0 ? '#b91c1c' : '#15803d' }}>
+              {formatWesternNumber(alerts.negativeCashboxes.length)}
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#6b7280' }}>
+              {alerts.negativeCashboxes.length > 0 ? 'تحتاج تغذية أو مناقلة' : 'جميع الصناديق متوازنة ✓'}
+            </div>
+          </Link>
+
+          <Link
+            to="/finance/journal-entries"
+            style={{
+              textDecoration: 'none',
+              background: alerts.glPostingFailuresCount > 0 ? '#fef2f2' : '#f0fdf4',
+              border: `1.5px solid ${alerts.glPostingFailuresCount > 0 ? '#fca5a5' : '#86efac'}`,
+              borderRadius: '10px',
+              padding: '12px 14px',
+              color: '#111827',
+            }}
+          >
+            <div style={{ fontSize: '12px', color: '#4b5563', fontWeight: 600 }}>أخطاء الترحيل الآلي (GL)</div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: alerts.glPostingFailuresCount > 0 ? '#b91c1c' : '#15803d' }}>
+              {formatWesternNumber(alerts.glPostingFailuresCount)}
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#6b7280' }}>
+              {alerts.glPostingFailuresCount > 0 ? 'تحتاج مراجعة المحاسب' : 'الترحيل الآلي سليم 100% ✓'}
+            </div>
+          </Link>
+
+          <Link
+            to="/finance/salaries"
+            style={{
+              textDecoration: 'none',
+              background: '#fffbeb',
+              border: '1.5px solid #fcd34d',
+              borderRadius: '10px',
+              padding: '12px 14px',
+              color: '#111827',
+            }}
+          >
+            <div style={{ fontSize: '12px', color: '#4b5563', fontWeight: 600 }}>سلف الموظفين المفتوحة</div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: '#92400e' }}>
+              ${formatWesternNumber(alerts.openEmployeeAdvancesTotalUsd)}
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#6b7280' }}>
+              {formatWesternNumber(alerts.openEmployeeAdvancesCount)} سلفة غير مسددة بالكامل
+            </div>
+          </Link>
+
+          <Link
+            to="/finance/drivers"
+            style={{
+              textDecoration: 'none',
+              background: '#eff6ff',
+              border: '1.5px solid #93c5fd',
+              borderRadius: '10px',
+              padding: '12px 14px',
+              color: '#111827',
+            }}
+          >
+            <div style={{ fontSize: '12px', color: '#4b5563', fontWeight: 600 }}>عهد وسلف السائقين المفتوحة</div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: '#1d4ed8' }}>
+              ${formatWesternNumber(alerts.openDriverAdvancesTotalUsd)}
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#6b7280' }}>
+              {formatWesternNumber(alerts.openDriverAdvancesCount)} عهدة قيد التسوية
+            </div>
+          </Link>
+        </div>
+      )}
 
       {GROUPS.map((group) => {
         const visibleCards = group.cards.filter((card) => hasPermission(card.permission));

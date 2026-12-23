@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Printer } from 'lucide-react';
 import { convertToUsd, formatCurrency, getExchangeRatesToUsd, type CurrencyCode } from '../../lib/currency/currency';
 import { phase3FinanceGateway, type BackendCashboxRecord } from '../../lib/api/phase3FinanceGateway';
+import { httpClient } from '../../lib/api/httpClient';
 import type { PaymentVoucher } from '../../types';
 import { useToast } from '../../components/Toast';
 import { downloadCsv } from '../../lib/export/csvDownload';
@@ -48,6 +49,7 @@ export default function FinanceExpenses() {
   const rates = getExchangeRatesToUsd();
   const [vouchers, setVouchers] = useState<PaymentVoucher[]>([]);
   const [cashboxes, setCashboxes] = useState<BackendCashboxRecord[]>([]);
+  const [expenseAccounts, setExpenseAccounts] = useState<Array<{ id: string; account_code: string; account_name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -62,18 +64,25 @@ export default function FinanceExpenses() {
     amount: 0,
     currency: 'USD' as CurrencyCode,
     cashboxId: '',
+    expenseAccountId: '',
     description: '',
   });
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, cashboxRows] = await Promise.all([
+      const [list, cashboxRows, coaRows] = await Promise.all([
         phase3FinanceGateway.paymentVouchers.getAll(),
         phase3FinanceGateway.cashbox.listMaster({ isActive: 'true' }),
+        httpClient.get<any[]>('/chart-of-accounts').catch(() => []),
       ]);
       setVouchers(list);
       setCashboxes(cashboxRows);
+      setExpenseAccounts(
+        (coaRows ?? [])
+          .filter((a: any) => a.account_type === 'expense' && a.is_postable)
+          .sort((a: any, b: any) => String(a.account_code).localeCompare(String(b.account_code))),
+      );
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'تعذر تحميل المصاريف', 'error');
       setVouchers([]);
@@ -192,6 +201,7 @@ export default function FinanceExpenses() {
         exchangeRateToUsd: rates[form.currency] ?? 1,
         createdAt: new Date(`${form.date}T12:00:00`).toISOString(),
         cashboxId: form.cashboxId,
+        expenseAccountId: form.expenseAccountId || undefined,
       });
       showToast('تمت إضافة المصروف وربطه بسند دفع وحركة صندوق', 'success');
       setShowCreate(false);
@@ -335,6 +345,21 @@ export default function FinanceExpenses() {
                     <option value="USD">USD</option>
                     <option value="SYP">SYP</option>
                     <option value="TRY">TRY</option>
+                  </select>
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-sm font-medium mb-1">حساب المصروف (دليل الحسابات)</label>
+                  <select
+                    className="form-input w-full"
+                    value={form.expenseAccountId}
+                    onChange={(e) => setForm((f) => ({ ...f, expenseAccountId: e.target.value }))}
+                  >
+                    <option value="">افتراضي — 510001 مصاريف متفرقة</option>
+                    {expenseAccounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.account_code} — {a.account_name}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="col-span-2">

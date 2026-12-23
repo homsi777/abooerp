@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { formatCurrency, type CurrencyCode } from '../../lib/currency/currency';
+import { formatCurrency, getExchangeRatesToUsd, type CurrencyCode } from '../../lib/currency/currency';
 import { formatWesternNumber } from '../../lib/format/westernDigits';
 import { phase3FinanceGateway, type BackendCashboxRecord } from '../../lib/api/phase3FinanceGateway';
 import { phase15Gateway } from '../../lib/api/phase15Gateway';
@@ -54,6 +54,16 @@ export default function FinanceCashBoxes() {
   const [activeFilter, setActiveFilter] = useState<string>('');
 
   const [showForm, setShowForm] = useState(false);
+  const [showTransfer, setShowTransfer] = useState(false);
+  const [transferSaving, setTransferSaving] = useState(false);
+  const [transferForm, setTransferForm] = useState({
+    fromCashboxId: '',
+    toCashboxId: '',
+    fromAmount: '',
+    toAmount: '',
+    transferDate: new Date().toISOString().slice(0, 10),
+    notes: '',
+  });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     code: '',
@@ -281,6 +291,71 @@ export default function FinanceCashBoxes() {
     else if (result.message !== 'cancelled') showToast('تعذر إنشاء PDF', 'error');
   };
 
+  const activeBoxes = useMemo(() => rows.filter((r) => r.is_active), [rows]);
+  const selectedFromBox = useMemo(
+    () => activeBoxes.find((b) => b.id === transferForm.fromCashboxId) ?? null,
+    [activeBoxes, transferForm.fromCashboxId],
+  );
+  const selectedToBox = useMemo(
+    () => activeBoxes.find((b) => b.id === transferForm.toCashboxId) ?? null,
+    [activeBoxes, transferForm.toCashboxId],
+  );
+  const isCrossCurrencyTransfer = Boolean(
+    selectedFromBox && selectedToBox && selectedFromBox.currency_code !== selectedToBox.currency_code,
+  );
+
+  const submitTransfer = async () => {
+    const fromAmount = Number(transferForm.fromAmount);
+    const toAmount = isCrossCurrencyTransfer ? Number(transferForm.toAmount) : fromAmount;
+    if (!transferForm.fromCashboxId || !transferForm.toCashboxId) {
+      showToast('اختر الصندوق المصدر والصندوق المستلم', 'error');
+      return;
+    }
+    if (transferForm.fromCashboxId === transferForm.toCashboxId) {
+      showToast('لا يمكن المناقلة من الصندوق إلى نفسه', 'error');
+      return;
+    }
+    if (!Number.isFinite(fromAmount) || fromAmount <= 0) {
+      showToast('أدخل مبلغاً صادراً صحيحاً', 'error');
+      return;
+    }
+    if (isCrossCurrencyTransfer && (!Number.isFinite(toAmount) || toAmount <= 0)) {
+      showToast('أدخل المبلغ الوارد بالعملة المستلمة', 'error');
+      return;
+    }
+    setTransferSaving(true);
+    try {
+      const rates = getExchangeRatesToUsd();
+      const fromCur = (selectedFromBox?.currency_code ?? 'USD') as CurrencyCode;
+      const toCur = (selectedToBox?.currency_code ?? 'USD') as CurrencyCode;
+      await httpClient.post('/cashboxes/transfer', {
+        fromCashboxId: transferForm.fromCashboxId,
+        toCashboxId: transferForm.toCashboxId,
+        fromAmount,
+        toAmount,
+        fromRateToUsd: rates[fromCur] ?? 1,
+        toRateToUsd: rates[toCur] ?? 1,
+        transferDate: transferForm.transferDate,
+        notes: transferForm.notes.trim() || undefined,
+      });
+      showToast('تم تنفيذ المناقلة وترحيل القيد المحاسبي بنجاح', 'success');
+      setShowTransfer(false);
+      setTransferForm({
+        fromCashboxId: '',
+        toCashboxId: '',
+        fromAmount: '',
+        toAmount: '',
+        transferDate: new Date().toISOString().slice(0, 10),
+        notes: '',
+      });
+      await load();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'تعذر تنفيذ المناقلة', 'error');
+    } finally {
+      setTransferSaving(false);
+    }
+  };
+
   const emptyMessage = isAgent
     ? 'لا يوجد صندوق مرتبط بهذا الوكيل حالياً. يرجى مراجعة المدير العام.'
     : 'لا توجد صناديق بعد. ابدأ بإضافة صندوق جديد.';
@@ -299,6 +374,11 @@ export default function FinanceCashBoxes() {
           {canManage && !isAgent && (
             <button type="button" className="toolbar-btn" onClick={() => void runSync()} disabled={syncing}>
               {syncing ? '⏳ مزامنة...' : '🔄 مزامنة وربط'}
+            </button>
+          )}
+          {canManage && !isAgent && (
+            <button type="button" className="toolbar-btn" onClick={() => setShowTransfer(true)}>
+              💱 مناقلة / تصريف
             </button>
           )}
           {canManage && !isAgent && (
@@ -730,6 +810,110 @@ function MiniStat({ label, value }: { label: string; value: string }) {
     <div style={{ background: '#f9fafb', borderRadius: '8px', padding: '6px 10px' }}>
       <div style={{ color: '#9ca3af', fontSize: '10.5px', fontWeight: 600 }}>{label}</div>
       <div style={{ color: '#1f2937', fontWeight: 700, marginTop: '2px' }}>{value}</div>
+
+      {showTransfer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-[90vh] overflow-auto">
+            <div className="flex items-center justify-between p-4 border-b">
+              <h3 className="font-bold text-lg">💱 مناقلة / تصريف بين صندوقين</h3>
+              <button type="button" onClick={() => setShowTransfer(false)} className="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block text-sm font-medium mb-1">من صندوق (المصدر) *</label>
+                <select
+                  className="form-input w-full"
+                  value={transferForm.fromCashboxId}
+                  onChange={(e) => setTransferForm((f) => ({ ...f, fromCashboxId: e.target.value }))}
+                >
+                  <option value="">اختر الصندوق المصدر...</option>
+                  {activeBoxes.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.currency_code}) — الرصيد: {formatWesternNumber(Number(b.current_balance ?? 0))}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">إلى صندوق (المستلم) *</label>
+                <select
+                  className="form-input w-full"
+                  value={transferForm.toCashboxId}
+                  onChange={(e) => setTransferForm((f) => ({ ...f, toCashboxId: e.target.value }))}
+                >
+                  <option value="">اختر الصندوق المستلم...</option>
+                  {activeBoxes.filter((b) => b.id !== transferForm.fromCashboxId).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.currency_code}) — الرصيد: {formatWesternNumber(Number(b.current_balance ?? 0))}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium mb-1">
+                    المبلغ الصادر ({selectedFromBox?.currency_code ?? '—'}) *
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="form-input w-full"
+                    value={transferForm.fromAmount}
+                    onChange={(e) => setTransferForm((f) => ({ ...f, fromAmount: e.target.value }))}
+                    placeholder="0.00"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">التاريخ</label>
+                  <input
+                    type="date"
+                    className="form-input w-full"
+                    value={transferForm.transferDate}
+                    onChange={(e) => setTransferForm((f) => ({ ...f, transferDate: e.target.value }))}
+                  />
+                </div>
+              </div>
+              {isCrossCurrencyTransfer && (
+                <div>
+                  <label className="block text-sm font-medium mb-1">
+                    المبلغ الوارد بالعملة المستلمة ({selectedToBox?.currency_code}) *
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="form-input w-full"
+                    value={transferForm.toAmount}
+                    onChange={(e) => setTransferForm((f) => ({ ...f, toAmount: e.target.value }))}
+                    placeholder="أدخل المبلغ الفعلي بعد التصريف"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    أي فارق صرف بين العملتين يُرحَّل تلقائياً إلى حساب 5500 (فروقات أسعار صرف).
+                  </p>
+                </div>
+              )}
+              <div>
+                <label className="block text-sm font-medium mb-1">ملاحظات</label>
+                <input
+                  className="form-input w-full"
+                  value={transferForm.notes}
+                  onChange={(e) => setTransferForm((f) => ({ ...f, notes: e.target.value }))}
+                  placeholder="تغذية صندوق، تصريف دولار إلى ليرة سورية..."
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 p-4 border-t">
+              <button type="button" className="toolbar-btn" onClick={() => setShowTransfer(false)} disabled={transferSaving}>
+                إلغاء
+              </button>
+              <button type="button" className="toolbar-btn primary" onClick={() => void submitTransfer()} disabled={transferSaving}>
+                {transferSaving ? 'جاري التنفيذ...' : 'تنفيذ المناقلة'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

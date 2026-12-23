@@ -437,7 +437,8 @@ export function createAgentPortalRouter(
     '/shipments',
     requirePermissions(['agent_portal.view']),
     asyncHandler(async (req, res) => {
-      const scope = parseDataScope(req);
+      const rawScope = parseDataScope(req);
+      const scope = rawScope.agentId ? { ...rawScope, branchId: undefined } : rawScope;
       const query = shipmentsQuerySchema.parse(req.query);
       // With a search term the single-day filter is dropped: search this agent's whole
       // data (same agent scope as the day list) from 1 Jan of the current year.

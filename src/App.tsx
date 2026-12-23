@@ -49,6 +49,7 @@ import EmbeddedAgentBranchReconciliation from './pages/finance/statements/Embedd
 import EmbeddedLedgerAudit from './pages/finance/statements/EmbeddedLedgerAudit';
 import EmbeddedCodStatement from './pages/finance/statements/EmbeddedCodStatement';
 import BilateralReconciliation from './pages/finance/BilateralReconciliation';
+import AgingReport from './pages/finance/AgingReport';
 import FinanceReports from './pages/finance/Reports';
 import FinanceReportsShell from './pages/finance/reports/FinanceReportsShell';
 import ProfitLossReport from './pages/finance/reports/ProfitLossReport';
@@ -475,6 +476,18 @@ export default function App() {
                       ) : (
                         <RequirePermission permission="finance.read">
                           <BilateralReconciliation />
+                        </RequirePermission>
+                      )
+                    }
+                  />
+                  <Route
+                    path="/finance/aging-report"
+                    element={
+                      user?.userType === 'agent' ? (
+                        <Navigate to="/agent-portal" replace />
+                      ) : (
+                        <RequirePermission permission="finance.read">
+                          <AgingReport />
                         </RequirePermission>
                       )
                     }
