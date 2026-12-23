@@ -49,6 +49,8 @@ interface LedgerRowLite {
   sender_name: string | null;
   receiver_name: string | null;
   collect_amount_usd: string | null;
+  prepaid_amount_usd?: string | null;
+  prepaid_amount?: string | null;
   hawala_amount_usd: string | null;
   transfer_service_fee_usd: string | null;
   created_at: string | null;
@@ -327,10 +329,15 @@ function ShiftDetailModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shift.id]);
 
-  const rowsTotalUsd = rows.reduce(
-    (sum, r) => sum + (Number(r.collect_amount_usd) || 0) + (Number(r.hawala_amount_usd) || 0) + (Number(r.transfer_service_fee_usd) || 0),
+  const totalPrepaidUsd = rows.reduce(
+    (sum, r) => sum + (Number(r.prepaid_amount_usd ?? r.prepaid_amount) || 0),
     0,
   );
+  const totalTransferFeeUsd = rows.reduce(
+    (sum, r) => sum + (Number(r.transfer_service_fee_usd) || 0),
+    0,
+  );
+  const rowsTotalUsd = Math.round((totalPrepaidUsd - totalTransferFeeUsd) * 100) / 100;
 
   return (
     <div
@@ -405,7 +412,7 @@ function ShiftDetailModal({
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '200px', overflow: 'auto' }}>
                   {rows.map((r) => {
-                    const amount = (Number(r.collect_amount_usd) || 0) + (Number(r.hawala_amount_usd) || 0) + (Number(r.transfer_service_fee_usd) || 0);
+                    const amount = (Number(r.prepaid_amount_usd ?? r.prepaid_amount) || 0) - (Number(r.transfer_service_fee_usd) || 0);
                     return (
                       <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid #f1f5f9', borderRadius: '10px', padding: '8px 12px', background: '#fafafa' }}>
                         <div>
@@ -419,8 +426,10 @@ function ShiftDetailModal({
                 </div>
               )}
               {rows.length > 0 && (
-                <div style={{ marginTop: '8px', fontSize: '12px', color: '#6b7280', textAlign: 'left', direction: 'ltr' }}>
-                  إجمالي: {rowsTotalUsd.toLocaleString('en-US')} USD
+                <div style={{ marginTop: '10px', padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', fontSize: '12.5px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div>المقبوض (دفع مسبق): <strong>{totalPrepaidUsd.toLocaleString('en-US')} USD</strong></div>
+                  <div>أجرة الحوالة (مطروحة): <strong>{totalTransferFeeUsd.toLocaleString('en-US')} USD</strong></div>
+                  <div style={{ color: '#1e40af', fontWeight: 800 }}>الصافي المطلوب من صاحب الوردية: {rowsTotalUsd.toLocaleString('en-US')} USD</div>
                 </div>
               )}
             </div>
